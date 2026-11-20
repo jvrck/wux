@@ -14,6 +14,9 @@ intentionally not reproduced here.
 
 - The test suite now reports a skip with a reason when a test requires tmux and the executable is missing.
 
+- Preserved immediate launch failures with their pane exit status and output,
+  retained run evidence, and explicit failed-run pruning.
+
 ## 2026.12.14
 
 No breaking changes.
