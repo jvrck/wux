@@ -77,6 +77,7 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
   let startupObservationUnavailable = false;
   let launchFailureReported = false;
   let launchExitFinalized = false;
+  let discoveredTmuxSocketPath: string | undefined;
   try {
     const paneLog = join(dir, "pane.log");
     const startupGatePath = join(dir, "startup-ready");
@@ -99,6 +100,7 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
       },
     });
     const tmuxSocketPath = await discoverSocketPath(meta.tmuxSession, connection);
+    discoveredTmuxSocketPath = tmuxSocketPath;
     await saveRun({ ...meta, tmuxSocketPath });
     const startupConnection = socketTmuxConnection(tmuxSocketPath, { executable: connection.executable, env: tmuxEnv });
     await writeFile(startupGatePath, "ready\n", "utf8");
@@ -292,7 +294,12 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
         }
       }
       const failedAt = new Date().toISOString();
-      await saveRun({ ...meta, status: "failed", updatedAt: failedAt });
+      await saveRun({
+        ...meta,
+        ...(discoveredTmuxSocketPath !== undefined ? { tmuxSocketPath: discoveredTmuxSocketPath } : {}),
+        status: "failed",
+        updatedAt: failedAt,
+      });
       await appendEvent(meta.name, {
         type: "launch-error",
         backend: meta.backend,

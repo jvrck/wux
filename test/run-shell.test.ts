@@ -338,10 +338,7 @@ describe("shell run lifecycle", () => {
     }
   });
 
-  test("retains the discovered socket when setup fails after discovery", async () => {
-    if (!(await hasTmux())) return;
-    const realTmux = Bun.which("tmux");
-    if (!realTmux) return;
+  tmuxTest("retains the discovered socket when setup fails after discovery", async (realTmux) => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
