@@ -5,6 +5,7 @@ import { shellCommand } from "../src/backends/shell";
 import { backendCommand } from "../src/backends";
 import { pruneRuns } from "../src/commands/prune";
 import { runCommand } from "../src/commands/run";
+import { statusJsonCommand } from "../src/commands/status";
 import { withLock } from "../src/runtime/lock";
 import { runProcess } from "../src/runtime/process";
 import { loadRun, validateRunName } from "../src/runtime/runs";
@@ -342,6 +343,59 @@ describe("shell run lifecycle", () => {
       expect(calls).toContain(`kill-session -t =wux_${name}`);
       // Keep this dynamically constructed so the audit flags actual invocations only.
       expect(calls).not.toContain(["kill", "server"].join("-"));
+    } finally {
+      await runProcess([realTmux, "kill-session", "-t", `=${decoy}`], { env });
+      process.env.XDG_STATE_HOME = old;
+      await temp.cleanup();
+    }
+  });
+
+  test("retains the discovered socket when setup fails after discovery", async () => {
+    if (!(await hasTmux())) return;
+    const realTmux = Bun.which("tmux");
+    if (!realTmux) return;
+    const temp = await tempState();
+    const old = process.env.XDG_STATE_HOME;
+    process.env.XDG_STATE_HOME = temp.stateHome;
+    const name = uniqueRunName("retain-discovered-socket");
+    const decoy = `wux_decoy_${process.pid}_${Date.now()}`;
+    const socketParent = join(temp.root, "tmux");
+    const bin = join(temp.root, "bin");
+    const fakeTmux = join(bin, "tmux");
+    const env = {
+      ...process.env,
+      XDG_STATE_HOME: temp.stateHome,
+      TMUX_TMPDIR: socketParent,
+      WUX_REAL_TMUX: realTmux,
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+    } as NodeJS.ProcessEnv;
+    delete env.TMUX;
+
+    try {
+      await mkdir(socketParent, { recursive: true });
+      await mkdir(bin, { recursive: true });
+      await writeFile(
+        fakeTmux,
+        "#!/bin/sh\ncase \"$*\" in *\"set-option\"*\"remain-on-exit off\"*) echo forced remain-on-exit failure >&2; exit 72;; esac\nexec \"$WUX_REAL_TMUX\" \"$@\"\n",
+        "utf8",
+      );
+      await chmod(fakeTmux, 0o755);
+      expect((await runProcess([realTmux, "new-session", "-d", "-s", decoy, "sh"], { env })).code).toBe(0);
+      const discoveredSocket = (await runProcess([realTmux, "display-message", "-p", "-t", `=${decoy}:`, "-F", "#{socket_path}"], { env })).stdout.trim();
+      expect(discoveredSocket).not.toBe("");
+
+      await expect(runCommand({ backend: "shell", name, cwd: temp.root, env })).rejects.toThrow("failed to set remain-on-exit");
+
+      expect(await loadRun(name)).toMatchObject({ status: "failed", tmuxSocketPath: discoveredSocket });
+      const consultedSockets: Array<string | undefined> = [];
+      const status = await statusJsonCommand({
+        probe: async (session, connection) => {
+          if (session === `wux_${name}`) consultedSockets.push(connection.socketPath);
+          return { state: "absent" };
+        },
+      });
+      expect(consultedSockets).toEqual([discoveredSocket]);
+      expect(status.runs.find((run) => run.name === name)).toMatchObject({ status: "failed", liveness: "absent", derivedStatus: "failed" });
     } finally {
       await runProcess([realTmux, "kill-session", "-t", `=${decoy}`], { env });
       process.env.XDG_STATE_HOME = old;
