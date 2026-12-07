@@ -239,7 +239,8 @@ describe("mcp tools — by stamping (unit, real run)", () => {
       process.env.XDG_STATE_HOME = old;
       await temp.cleanup();
     }
-  });
+    // Two bounded 10s polls can use 20s; reserve another 10s for run lifecycle and cleanup.
+  }, 30_000);
 });
 
 describe("mcp tools — full local loop (open → list → send → read → interrupt → view → stop)", () => {
