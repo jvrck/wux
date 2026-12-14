@@ -10,6 +10,15 @@ intentionally not reproduced here.
 
 ## Unreleased
 
+## 2026.12.14
+
+No breaking changes.
+
+### Security
+
+- Updated transitive cross-spawn from 7.0.6 to 7.1.2 for GHSA-w3gc-668g-rf8f, a
+  Windows-only command injection advisory.
+
 ## 2026.11.17
 
 No breaking changes.
