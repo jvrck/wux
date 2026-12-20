@@ -14,6 +14,7 @@ import {
   killSession,
   paneDeadStatus,
   probeSession,
+  restoreRemainOnExit,
   setRemainOnExit,
   socketTmuxConnection,
   unavailableTmuxMessage,
@@ -42,6 +43,8 @@ export interface RunResult {
 // A one-shot observation, not a watcher: it catches the trust-dialog exit
 // immediately after the backend starts without changing later run lifecycle.
 const CLAUDE_STARTUP_CHECK_MS = 500;
+// Measured from gate release. A slow gate can start the backend after this check.
+const LAUNCH_CHECK_MS = 25;
 const STARTUP_PANE_TAIL_LINES = 20;
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 const CONTROL_EXCEPT_NEWLINE_RE = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g;
@@ -169,44 +172,28 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
       const exitAfterToggle = await startupState();
       if (exitAfterToggle !== undefined) await reportStartupExit(exitAfterToggle);
     } else {
-      // Yield once after opening the gate so an immediate command exit is still
-      // inside launch. This is deliberately a one-shot observation, not a
-      // lifecycle watcher or retry loop.
-      await delay(25);
-      const launchExit = await launchExitStatus(meta.tmuxSession, startupConnection);
-      if (launchExit !== undefined) {
-        if (launchExit === "0") {
-          await reportLaunchSuccess(launchExit);
-        } else {
-          await reportLaunchFailure(launchExit);
+      await delay(LAUNCH_CHECK_MS);
+      const pane = await paneDeadStatus(meta.tmuxSession, startupConnection);
+      if (pane.state === "dead" && pane.exitStatus === "0") {
+        await reportLaunchSuccess(pane.exitStatus);
+      } else if (pane.state === "dead" && /^[1-9]\d*$/.test(pane.exitStatus)) {
+        await reportLaunchFailure(pane.exitStatus);
+      } else {
+        if (pane.state === "unavailable") {
+          const probe = await probeSession(meta.tmuxSession, startupConnection);
+          if (probe.state !== "absent") throw new WuxError(unavailableTmuxMessage(startupConnection, probe.detail ?? pane.detail));
         }
-      }
-      if (!launchExitFinalized) {
-        await setRemainOnExit(meta.tmuxSession, false, startupConnection);
-        // A zero exit that races this toggle can lose the retained pane before
-        // its status is readable; report that unproven outcome as unknown rather
-        // than claiming successful completion.
-        const exitAfterToggle = await launchExitStatus(meta.tmuxSession, startupConnection);
-        if (exitAfterToggle !== undefined) {
-          if (exitAfterToggle === "0") {
-            await reportLaunchSuccess(exitAfterToggle);
-          } else {
-            await reportLaunchFailure(exitAfterToggle);
-          }
+        // A pane that vanishes while releasing retention has no observed exit status.
+        // Leave it to normal lifecycle reporting, just like an exit after launch.
+        try {
+          await restoreRemainOnExit(meta.tmuxSession, startupConnection);
+        } catch (error) {
+          if ((await probeSession(meta.tmuxSession, startupConnection)).state !== "absent") throw error;
         }
       }
     }
     if (!launchExitFinalized) {
       await appendEvent(meta.name, { type: "create", backend: meta.backend, owner: meta.owner });
-    }
-
-    async function launchExitStatus(session: string, launchConnection: ReturnType<typeof socketTmuxConnection>): Promise<string | undefined> {
-      const pane = await paneDeadStatus(session, launchConnection);
-      if (pane.state === "dead") return pane.exitStatus;
-      if (pane.state === "live") return undefined;
-      const probe = await probeSession(session, launchConnection);
-      if (probe.state === "absent") return "unknown";
-      throw new WuxError(unavailableTmuxMessage(launchConnection, probe.detail ?? pane.detail));
     }
 
     async function reportLaunchSuccess(exitStatus: string): Promise<void> {

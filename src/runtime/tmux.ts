@@ -389,6 +389,11 @@ export async function setRemainOnExit(session: string, enabled: boolean, connect
   await setSessionOption(session, "remain-on-exit", enabled ? "on" : "off", connection);
 }
 
+export async function restoreRemainOnExit(session: string, connection: TmuxConnection): Promise<void> {
+  const result = await runTmux(connection, ["set-option", "-u", "-t", exactPaneTarget(session), "remain-on-exit"]);
+  if (result.code !== 0) throw new WuxError(`failed to restore remain-on-exit on ${session}: ${result.stderr || result.stdout}`.trim());
+}
+
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }

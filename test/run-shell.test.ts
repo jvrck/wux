@@ -422,7 +422,7 @@ describe("shell run lifecycle", () => {
       await mkdir(bin, { recursive: true });
       await writeFile(
         fakeTmux,
-        "#!/bin/sh\ncase \"$*\" in *\"set-option\"*\"remain-on-exit off\"*) echo forced remain-on-exit failure >&2; exit 72;; esac\nexec \"$WUX_REAL_TMUX\" \"$@\"\n",
+        "#!/bin/sh\ncase \"$*\" in *\"set-option\"*\" -u \"*\"remain-on-exit\") echo forced remain-on-exit failure >&2; exit 72;; esac\nexec \"$WUX_REAL_TMUX\" \"$@\"\n",
         "utf8",
       );
       await chmod(fakeTmux, 0o755);
@@ -430,7 +430,7 @@ describe("shell run lifecycle", () => {
       const discoveredSocket = (await runProcess([realTmux, "display-message", "-p", "-t", `=${decoy}:`, "-F", "#{socket_path}"], { env })).stdout.trim();
       expect(discoveredSocket).not.toBe("");
 
-      await expect(runCommand({ backend: "shell", name, cwd: temp.root, env })).rejects.toThrow("failed to set remain-on-exit");
+      await expect(runCommand({ backend: "shell", name, cwd: temp.root, env })).rejects.toThrow("failed to restore remain-on-exit");
 
       expect(await loadRun(name)).toMatchObject({ status: "failed", tmuxSocketPath: discoveredSocket });
       const consultedSockets: Array<string | undefined> = [];
