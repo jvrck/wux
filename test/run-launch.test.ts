@@ -98,3 +98,19 @@ esac`, async ({ launch, server, dir }) => {
     expect(result.stderr).toContain("session is still live");
   });
 });
+
+tmuxTest("a shell inherits remain-on-exit after launch", async (tmux) => {
+  await withLaunch(tmux, "", async ({ launch, server }) => {
+    expect((await server("set", "-g", "remain-on-exit", "on")).code).toBe(0);
+    expect((await launch("read line; exit 0")).code).toBe(0);
+    expect((await server("send-keys", "-t", "=wux_worker:", "Enter")).code).toBe(0);
+    const deadline = Date.now() + 2000;
+    let pane;
+    do {
+      pane = await server("display-message", "-p", "-t", "=wux_worker:", "#{pane_dead}:#{pane_dead_status}");
+      if (pane.stdout.trim() !== "0:") break;
+      await Bun.sleep(10);
+    } while (Date.now() < deadline);
+    expect(pane.stdout.trim()).toBe("1:0");
+  });
+});
