@@ -202,7 +202,7 @@ describe("claude backend", () => {
           "matched=0",
           'case "$WUX_STARTUP_TMUX_FAILURE" in',
           "  pane-dead)",
-          "    for arg in \"$@\"; do [ \"$arg\" = '#{pane_dead}:#{pane_dead_status}' ] && matched=1; done",
+          "    for arg in \"$@\"; do [ \"$arg\" = '#{pane_dead}:#{pane_dead_status}:#{pane_dead_signal}' ] && matched=1; done",
           "    ;;",
           '  remain-off) case "$*" in *"set-option"*"remain-on-exit off"*) matched=1;; esac ;;',
           '  kill-session) for arg in "$@"; do [ "$arg" = "kill-session" ] && matched=1; done ;;',

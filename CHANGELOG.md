@@ -14,6 +14,11 @@ intentionally not reproduced here.
 
 - The test suite now reports a skip with a reason when a test requires tmux and the executable is missing.
 
+- Failed launches retain their cause and available pane output for inspection
+  and pruning, including exits caused by a signal and startup-gate timeouts.
+  A proven zero launch exit is finalized as stopped. Wux never removes,
+  renames, or links tmux sockets.
+
 ## 2026.12.14
 
 No breaking changes.

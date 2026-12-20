@@ -2,8 +2,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { constants } from "node:fs";
-import { access } from "node:fs/promises";
+import { access, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { formatStatusRows, statusRows } from "../src/commands/status";
 import { sendCommand } from "../src/commands/send";
 import { interruptCommand } from "../src/commands/interrupt";
 import { stopCommand } from "../src/commands/stop";
@@ -14,7 +16,7 @@ import type { ResolvedTarget } from "../src/mcp/target";
 import type { SendResult } from "../src/commands/send";
 import { lastInput } from "../src/runtime/events";
 import type { WuxConfig } from "../src/runtime/config";
-import { loadRun } from "../src/runtime/runs";
+import { createRunMeta, loadRun, saveRun } from "../src/runtime/runs";
 import { renderShellCommand } from "../src/runtime/shell";
 import { connectionForMeta, hasSession, runTmux, type TmuxConnection } from "../src/runtime/tmux";
 import { sshForwardArgs, sshRawHostForwardArgs } from "../src/transport/ssh";
@@ -125,6 +127,29 @@ describe("mcp tools — identity envelope + scope", () => {
       }
     } finally {
       await harness.close();
+    }
+  });
+
+  test("text status and MCP list show unknown for a failed run with an unavailable probe", async () => {
+    const temp = await tempState();
+    const stateHome = process.env.XDG_STATE_HOME;
+    const path = process.env.PATH;
+    const harness = await connect();
+    try {
+      process.env.XDG_STATE_HOME = temp.stateHome;
+      await writeFile(join(temp.root, "tmux"), "#!/bin/sh\necho 'Permission denied' >&2\nexit 1\n", { mode: 0o755 });
+      process.env.PATH = temp.root;
+      const meta = await createRunMeta({ backend: "shell", name: "retained", cwd: temp.root });
+      await saveRun({ ...meta, status: "failed", tmuxSocketPath: join(temp.root, "operator.sock") });
+      const text = formatStatusRows(await statusRows());
+      const list = await call(harness.client, "list", { name: meta.name });
+      expect([text.match(/retained\s+shell\s+(\w+)/)?.[1], (list.structured.rows as Array<{ status: string }>)[0]?.status])
+        .toEqual(["unknown", "unknown"]);
+    } finally {
+      process.env.PATH = path;
+      process.env.XDG_STATE_HOME = stateHome;
+      await harness.close();
+      await temp.cleanup();
     }
   });
 
