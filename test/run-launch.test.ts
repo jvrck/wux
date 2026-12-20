@@ -65,7 +65,7 @@ case " $* " in
     : > "$RUN_DIR/startup-ready"
     i=0
     while [ "$i" -lt 100 ]; do
-      if [ "$("$REAL_TMUX" display-message -p -t '=wux_worker:' '#{pane_dead}') " = "1 " ]; then
+      if [ "$("$REAL_TMUX" display-message -p -t '=wux_worker:' '#{pane_dead}')" = "1" ]; then
         echo "setup interrupted" >&2
         exit 71
       fi
@@ -128,6 +128,9 @@ case " $* " in
       sleep 0.01
     done
     exit 0 ;;
+  *" display-message "*"#{pane_dead}:#{pane_dead_status}"*)
+    # Some tmux versions return a successful empty format for an absent target.
+    "$REAL_TMUX" has-session -t '=wux_worker' 2>/dev/null || { echo "target pane is gone" >&2; exit 1; } ;;
 esac`, async ({ launch, dir }) => {
     const result = await launch("read line; exit 0");
     expect(result.code).toBe(0);
