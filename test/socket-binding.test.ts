@@ -1,8 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runProcess } from "../src/runtime/process";
-import { hasTmux, killPrivateTmuxServer } from "./helpers";
+import { killPrivateTmuxServer, tmuxTest } from "./helpers";
 
 interface CommandResult {
   code: number;
@@ -50,8 +50,7 @@ function followWux(name: string, env: Record<string, string>): ReturnType<typeof
 }
 
 describe("socket-bound tmux runs", () => {
-  test("persists exact sockets and routes lifecycle commands without ambient tmux state", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("persists exact sockets and routes lifecycle commands without ambient tmux state", async () => {
     // tmux sockets have a short Unix-domain path limit; use /tmp rather than the
     // long macOS per-user temporary root.
     const root = await mkdtemp("/tmp/wux-socket-");

@@ -20,7 +20,7 @@ bun run wux -- --help
   [docs/building.md](docs/building.md) for compiling a standalone binary.
 - The architecture, key invariants, and conventions are documented in
   [CLAUDE.md](CLAUDE.md).
-- Tmux-dependent tests early-return when `tmux` is absent, so install `tmux` to run
+- Bun reports tmux-dependent tests as skipped when `tmux` is absent. Install `tmux` to run
   the full suite locally. The suite removes inherited tmux client variables and
   creates a private tmux socket root itself, so `bun test` is safe to run inside
   tmux without an external wrapper.

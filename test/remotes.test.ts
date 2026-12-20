@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runCli } from "../src/cli";
 import { configPath, loadConfig } from "../src/runtime/config";
-import { hasTmux, tempConfig } from "./helpers";
+import { tempConfig, tmuxTest } from "./helpers";
 
 // Standard non-interactive options injected before the `--` separator.
 const SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new"];
@@ -302,51 +302,50 @@ describe("remotes command", () => {
     });
   });
 
-  test("doctor --all covers the local host first, then every remote (sorted)", async () => {
-    if (!(await hasTmux())) return;
-    await withConfig(async () => {
+  async function doctorAll(unreachableHost?: string) {
+    return withConfig(async () => {
       await run(["remotes", "add", "bravo", "host-b"]);
       await run(["remotes", "add", "alpha", "host-a"]);
-      const memory = memoryIO();
-      const code = await runCli(["remotes", "doctor", "--all", "--json"], memory.io, {
-        sshRunner: async () => ({ code: 0, stdout: "ok\n", stderr: "" }),
-      });
-
-      expect(code).toBe(0);
-      const reports = JSON.parse(memory.output().stdout);
-      expect(Array.isArray(reports)).toBe(true);
-      expect(reports.length).toBe(3);
-      expect(reports[0].targetType).toBe("local");
-      expect(reports[0].host).toBe(null);
-      expect(reports[1].host).toBe("host-a");
-      expect(reports[2].host).toBe("host-b");
-    });
-  });
-
-  test("doctor --all keeps reporting later remotes after one host fails, and exits non-zero", async () => {
-    if (!(await hasTmux())) return;
-    await withConfig(async () => {
-      await run(["remotes", "add", "alpha", "host-a"]);
-      await run(["remotes", "add", "bravo", "host-b"]);
       const memory = memoryIO();
       const code = await runCli(["remotes", "doctor", "--all", "--json"], memory.io, {
         sshRunner: async (args) => {
           const target = args[args.indexOf("--") + 1];
-          // host-a is unreachable; its later checks fail but bravo must still be reported.
-          if (target === "host-a") return { code: 255, stdout: "", stderr: "ssh: connect refused" };
+          if (target === unreachableHost) return { code: 255, stdout: "", stderr: "ssh: connect refused" };
           return { code: 0, stdout: "ok\n", stderr: "" };
         },
       });
-
-      expect(code).toBe(1); // host-a critical failure -> overall not ready
-      const reports = JSON.parse(memory.output().stdout);
-      expect(reports.map((r: { host: string | null }) => r.host)).toEqual([null, "host-a", "host-b"]);
-      const alpha = reports.find((r: { host: string | null }) => r.host === "host-a");
-      const bravo = reports.find((r: { host: string | null }) => r.host === "host-b");
-      expect(alpha.ready).toBe(false);
-      expect(bravo.ready).toBe(true); // a bad host never aborts the rest
-      expect(memory.output().stderr).toContain("not ready: alpha");
+      return { code, ...memory.output() };
     });
+  }
+
+  test("doctor --all covers the local host first, then every remote (sorted)", async () => {
+    const { stdout } = await doctorAll();
+    const reports = JSON.parse(stdout);
+    expect(Array.isArray(reports)).toBe(true);
+    expect(reports.length).toBe(3);
+    expect(reports[0].targetType).toBe("local");
+    expect(reports[0].host).toBe(null);
+    expect(reports[1].host).toBe("host-a");
+    expect(reports[2].host).toBe("host-b");
+  });
+
+  tmuxTest("doctor --all succeeds when the local host and both remotes are ready", async () => {
+    expect((await doctorAll()).code).toBe(0);
+  });
+
+  test("doctor --all keeps reporting later remotes after one host fails, and exits non-zero", async () => {
+    const { code, stdout } = await doctorAll("host-a");
+    expect(code).toBe(1);
+    const reports = JSON.parse(stdout);
+    expect(reports.map((r: { host: string | null }) => r.host)).toEqual([null, "host-a", "host-b"]);
+    const alpha = reports.find((r: { host: string | null }) => r.host === "host-a");
+    const bravo = reports.find((r: { host: string | null }) => r.host === "host-b");
+    expect(alpha.ready).toBe(false);
+    expect(bravo.ready).toBe(true);
+  });
+
+  tmuxTest("doctor --all names the failed remote when the local host is ready", async () => {
+    expect((await doctorAll("host-a")).stderr).toContain("not ready: alpha");
   });
 
   test("doctor requires <name> or --all", async () => {

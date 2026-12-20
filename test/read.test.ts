@@ -10,7 +10,7 @@ import { sendCommand } from "../src/commands/send";
 import { stopCommand } from "../src/commands/stop";
 import { bufferIO } from "../src/runtime/io";
 import { createRunMeta, saveRun } from "../src/runtime/runs";
-import { hasTmux, killTmux, tempState } from "./helpers";
+import { killTmux, tempState, tmuxTest, withTempState } from "./helpers";
 
 function uniqueRunName(prefix: string): string {
   return `${prefix}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -54,8 +54,7 @@ async function readLogCliBytes(name: string, stateHome: string): Promise<Buffer>
 }
 
 describe("read", () => {
-  test("ordinary read remains a live tmux pane scrape", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("ordinary read remains a live tmux pane scrape", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -83,8 +82,7 @@ describe("read", () => {
     }
   });
 
-  test("--log reads raw pane.log bytes from live and stopped runs", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("--log reads raw pane.log bytes from live and stopped runs", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -279,8 +277,14 @@ describe("read", () => {
     }
   });
 
-  test("rejects invalid tail, missing runs, and absent sessions", async () => {
-    if (!(await hasTmux())) return;
+  test("rejects invalid tail and missing runs", async () => {
+    await withTempState(async () => {
+      await expect(readRun({ name: "missing-read", tail: 20 })).rejects.toThrow("run not found");
+      await expect(readRun({ name: "missing-read", tail: 0 })).rejects.toThrow("tail");
+    });
+  });
+
+  tmuxTest("rejects an invalid tail on a live run and rejects an absent session", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -288,8 +292,6 @@ describe("read", () => {
     let created = false;
 
     try {
-      await expect(readRun({ name: "missing-read", tail: 20 })).rejects.toThrow("run not found");
-      await expect(readRun({ name: "missing-read", tail: 0 })).rejects.toThrow("tail");
       await runCommand({ backend: "shell", name, cwd: temp.root });
       created = true;
       await expect(readRun({ name, tail: 0 })).rejects.toThrow("tail");
@@ -369,8 +371,7 @@ describe("read", () => {
     }
   });
 
-  test("CLI read --follow streams live pane.log and exits 130 on SIGINT", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("CLI read --follow streams live pane.log and exits 130 on SIGINT", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;

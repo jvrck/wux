@@ -5,15 +5,31 @@ import { backendCommand } from "../src/backends";
 import { grokCommand } from "../src/backends/grok";
 import { runCommand } from "../src/commands/run";
 import { runDir } from "../src/runtime/state";
-import { hasTmux, killTmux, tempState, waitForArgv } from "./helpers";
+import { killTmux, tempState, tmuxTest, waitForArgv } from "./helpers";
 
 function uniqueRunName(prefix: string): string {
   return `${prefix}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 describe("grok backend", () => {
-  test("resolves grok from PATH and records passthrough after its managed command", async () => {
-    if (!(await hasTmux())) return;
+  test("resolves grok from PATH and builds its managed command", async () => {
+    const temp = await tempState();
+    const bin = temp.root;
+    const fakeGrok = join(bin, "grok");
+    const name = uniqueRunName("grok-fake");
+    try {
+      await writeFile(fakeGrok, "#!/bin/sh\n", { mode: 0o755 });
+      expect(await grokCommand({ PATH: bin })).toEqual([fakeGrok]);
+      expect(await backendCommand("grok", { PATH: bin }, { notifyCommand: ["/tmp/wux-notify", name] }, ["--no-auto-update"])).toEqual([
+        fakeGrok,
+        "--no-auto-update",
+      ]);
+    } finally {
+      await temp.cleanup();
+    }
+  });
+
+  tmuxTest("records passthrough after its managed command", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -31,12 +47,6 @@ describe("grok backend", () => {
         "utf8",
       );
       await chmod(fakeGrok, 0o755);
-
-      expect(await grokCommand({ PATH: bin })).toEqual([fakeGrok]);
-      expect(await backendCommand("grok", { PATH: bin }, { notifyCommand: ["/tmp/wux-notify", name] }, ["--no-auto-update"])).toEqual([
-        fakeGrok,
-        "--no-auto-update",
-      ]);
 
       await runCommand({
         backend: "grok",

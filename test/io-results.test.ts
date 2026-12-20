@@ -11,7 +11,7 @@ import { stopCommand } from "../src/commands/stop";
 import { appendEvent, lastInput, readEvents } from "../src/runtime/events";
 import { bufferIO, waitForWritable } from "../src/runtime/io";
 import { currentOwner } from "../src/runtime/owner";
-import { hasTmux, killTmux, tempState } from "./helpers";
+import { killTmux, tempState, tmuxTest } from "./helpers";
 
 function uniqueRunName(prefix: string): string {
   return `${prefix}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -99,8 +99,7 @@ describe("events lastInput reader", () => {
 });
 
 describe("MCP-safe command composition", () => {
-  test("send/interrupt/stop stamp by = owner; run/read/status/stop return typed results without touching process.stdout", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("send/interrupt/stop stamp by = owner; run/read/status/stop return typed results without touching process.stdout", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -157,8 +156,7 @@ describe("MCP-safe command composition", () => {
     }
   });
 
-  test("CLI renders the same human output via the injected io sink", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("CLI renders the same human output via the injected io sink", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -196,8 +194,7 @@ describe("MCP-safe command composition", () => {
     }
   });
 
-  test("CLI renders run, status, and read json envelopes via the injected io sink", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("CLI renders run, status, and read json envelopes via the injected io sink", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;

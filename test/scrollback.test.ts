@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { ProcessResult } from "../src/runtime/process";
 import { runProcess } from "../src/runtime/process";
 import { capturePane, createSession } from "../src/runtime/tmux";
-import { hasTmux, killTmux, tempState } from "./helpers";
+import { killTmux, tempState, tmuxTest } from "./helpers";
 
 function uniqueRunName(prefix: string): string {
   return `${prefix}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -195,8 +195,7 @@ describe("createSession scrollback wiring (unit, no tmux)", () => {
 });
 
 describe("createSession scrollback (integration, real tmux)", () => {
-  test("history-limit is generous and effective on the initial pane; mouse off by default; read-path intact", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("history-limit is generous and effective on the initial pane; mouse off by default; read-path intact", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -245,8 +244,7 @@ describe("createSession scrollback (integration, real tmux)", () => {
     }
   });
 
-  test("WUX_TMUX_MOUSE=1 reports `mouse on` on the created session", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("WUX_TMUX_MOUSE=1 reports `mouse on` on the created session", async () => {
     const temp = await tempState();
     const name = uniqueRunName("scroll-mouse");
     const session = `wux_${name}`;

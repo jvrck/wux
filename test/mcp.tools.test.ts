@@ -18,7 +18,7 @@ import { loadRun } from "../src/runtime/runs";
 import { renderShellCommand } from "../src/runtime/shell";
 import { connectionForMeta, hasSession, runTmux, type TmuxConnection } from "../src/runtime/tmux";
 import { sshForwardArgs, sshRawHostForwardArgs } from "../src/transport/ssh";
-import { hasTmux, killTmux, tempState } from "./helpers";
+import { killTmux, tempState, tmuxTest } from "./helpers";
 
 function emptyConfig(): WuxConfig {
   return { version: 1, remotes: {} };
@@ -40,7 +40,7 @@ async function isExecutable(path: string): Promise<boolean> {
 }
 
 const dashAvailable = await isExecutable(DASH_PATH);
-const dashInterruptTest = dashAvailable ? test : test.skip;
+const dashInterruptTest = dashAvailable ? tmuxTest : test.skip;
 const dashSkipReason = dashAvailable ? "" : ` (skipped: ${DASH_PATH} is not executable)`;
 
 async function waitForPaneCommand(
@@ -198,7 +198,6 @@ describe("mcp tools — send payload shaping (unit)", () => {
 
 describe("mcp tools — by stamping (unit, real run)", () => {
   dashInterruptTest(`sendCommand({actor}) writes by:actor; CLI default stays the owner${dashSkipReason}`, async () => {
-    if (!(await hasTmux())) return;
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -257,8 +256,7 @@ describe("mcp tools — full local loop (open → list → send → read → int
     temp = null;
   });
 
-  test("drives a real shell run end to end with identity on every response", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("drives a real shell run end to end with identity on every response", async () => {
     temp = await tempState();
     process.env.XDG_STATE_HOME = temp.stateHome;
     const name = uniqueRunName("loop");
