@@ -247,3 +247,19 @@ esac`, async ({ launch, cli, dir }) => {
     expect((await decoy("has-session", "-t", "=wux_worker")).code).toBe(0);
   });
 });
+
+tmuxTest("failed socket discovery with no creation reply leaves server identity unknown", async (tmux) => {
+  await withLaunch(tmux, `
+case " $* " in
+  *" new-session "*) exec "$REAL_TMUX" "$@" >/dev/null ;;
+  *" display-message "*"#{socket_path}"*) exit 71 ;;
+esac`, async ({ launch, cli, dir }) => {
+    expect((await launch("read line")).code).toBe(1);
+    expect(JSON.parse((await cli(["status", "--json"])).stdout)[0]).toMatchObject({
+      liveness: "unavailable", derivedStatus: "unknown",
+    });
+    expect((await cli(["status"])).stdout).toContain("unknown");
+    expect((await cli(["prune", "--older-than", "0"])).code).toBe(0);
+    expect(JSON.parse(await readFile(join(dir, "meta.json"), "utf8")).tmuxSocketUnknown).toBe(true);
+  });
+});
