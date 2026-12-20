@@ -8,7 +8,8 @@ test("Bun reports a reason when it skips a test that requires tmux", async () =>
   try {
     const result = await runProcess([process.execPath, "test", "./test/socket-binding.test.ts"], {
       cwd: join(import.meta.dir, ".."),
-      env: { ...process.env, PATH: temp.root, FORCE_COLOR: "0" },
+      // Bun's agent mode hides skipped test names. Keep the reporter environment isolated.
+      env: { PATH: temp.root, FORCE_COLOR: "0" },
     });
     const output = result.stdout + result.stderr;
     expect(result.code).toBe(0);
