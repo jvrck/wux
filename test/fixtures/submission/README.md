@@ -7,6 +7,7 @@ These are verbatim `tmux capture-pane -p -S -50` captures from Claude Code 2.1.3
 - **held** shows a two-line draft with Enter withheld.
 - **redraw** starts during the previous turn's working indicator. The draft is entered while that turn redraws and then submitted.
 - **repeated** sends an identical earlier prompt again.
+- **codex/stale-head-tail** sends only the tail immediately after an earlier complete turn with the same intended text.
 - **codex/stale-repaint** starts in a 13-row pane with an identical earlier prompt in history. Only the last two lines of the repeat reach the composer. Expanding the pane to 30 rows exposes the older complete prompt. The second draft was never submitted.
 
 The panes used a neutral scratch directory. Claude used a constant status line. No capture was edited.

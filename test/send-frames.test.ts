@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { ambientTmuxConnection, capturePane, classifySubmission, type Submission } from "../src/runtime/tmux";
+import { classifySubmission, type Submission } from "../src/runtime/tmux";
+import { submissionFrames } from "./submission-frames";
 
 const cases = {
   short: "submitted",
@@ -14,15 +13,13 @@ const cases = {
 
 for (const backend of ["claude", "codex"]) {
   const expectations: Record<string, Submission> = { ...cases };
-  if (backend === "codex") expectations["stale-repaint"] = "uncertain";
+  if (backend === "codex") {
+    expectations["stale-repaint"] = "uncertain";
+    expectations["stale-head-tail"] = "truncated";
+  }
   for (const [name, expected] of Object.entries(expectations)) {
     test(`captured ${backend} submission: ${name}`, async () => {
-      const dir = join(import.meta.dir, "fixtures", "submission", backend, name);
-      const read = (file: string) => readFile(join(dir, file + ".txt"), "utf8");
-      const capture = (file: string) => capturePane("fixture", 50, ambientTmuxConnection({
-        runner: async () => ({ code: 0, stdout: await read(file), stderr: "" }),
-      }));
-      const [before, after, text] = await Promise.all([capture("before"), capture("after"), read("input")]);
+      const { before, after, text } = await submissionFrames(backend, name);
       expect(classifySubmission(before, after, text, backend)).toBe(expected);
     });
   }

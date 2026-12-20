@@ -7,6 +7,7 @@ import { sendCommand } from "../src/commands/send";
 import type { ProcessResult } from "../src/runtime/process";
 import { loadRun, saveRun } from "../src/runtime/runs";
 import { classifyComposerReady, classifySubmission, sendLiteral } from "../src/runtime/tmux";
+import { submissionFrames } from "./submission-frames";
 import { killTmux, tempState, tmuxTest, withTempState } from "./helpers";
 
 function uniqueRunName(prefix: string): string {
@@ -245,14 +246,14 @@ describe("send", () => {
     const fakeCodex = join(bin, "codex");
     const ready = join(temp.root, "fake-ready");
     const name = uniqueRunName("send-stale-head-codex");
-    const text = "first sent line\nsecond sent line\nthird sent line";
+    const { dir, text } = await submissionFrames("codex", "stale-head-tail");
     let created = false;
 
     try {
       await mkdir(bin);
       await writeFile(
         fakeCodex,
-        `#!/bin/sh\nprintf 'first sent line\\n› \\n'\n: > ${JSON.stringify(ready)}\nstty raw -echo\ndd bs=1 count=1 of=/dev/null 2>/dev/null\nprintf 'second sent line\\nthird sent line\\n› \\n'\nsleep 30\n`,
+        `#!/bin/sh\ntmux resize-window -t "$TMUX_PANE" -x 100 -y 32\nstty raw -echo opost onlcr\nprintf '\\033[?1049h'\ncat "${dir}/before.txt"\n: > ${JSON.stringify(ready)}\ndd bs=1 count=1 of=/dev/null 2>/dev/null\nprintf '\\033[2J\\033[H'\ncat "${dir}/after.txt"\nsleep 30\n`,
         "utf8",
       );
       await chmod(fakeCodex, 0o755);
@@ -288,6 +289,16 @@ describe("classifySubmission", () => {
     expect(classifySubmission(busy, rest, text, "grok")).toBe("submitted");
   });
 
+  test("Grok and unknown backends retain main's absent-text and changed-frame verdicts", async () => {
+    const { before, after, text } = await submissionFrames("codex", "head-lost");
+    for (const backend of ["grok", "future", undefined]) {
+      expect(classifySubmission(before, after, text, backend)).toBe("submitted");
+      expect(classifySubmission("", "same", "missing", backend)).toBe("submitted");
+      expect(classifySubmission("same", "same", "missing", backend)).toBe("submitted");
+      expect(classifySubmission("", "tail", "head\ntail", backend)).toBe("uncertain");
+    }
+  });
+
   test("shell always classifies as submitted", () => {
     expect(classifySubmission("", "", "echo hi", "shell")).toBe("submitted");
   });
@@ -306,10 +317,10 @@ describe("classifySubmission", () => {
     const fixture = await readFile(join(import.meta.dir, "fixtures", "composer", "claude-head-truncated-transcript.txt"), "utf8");
     const before = "● Earlier assistant output\n❯ ";
 
-    expect(classifySubmission(before, fixture, text, "claude")).toBe("truncated");
+    expect(classifySubmission(before, fixture, text, "claude")).toBe("uncertain");
     expect(classifySubmission(before, ["first sent line", "❯ ", "────"].join("\n"), text, "claude")).toBe("uncertain");
     expect(classifySubmission(before, ["first sent line", "third sent line", "❯ ", "────"].join("\n"), text, "claude")).toBe("uncertain");
-    expect(classifySubmission(before, ["● Earlier assistant output", "first sent line", "second sent line", "third sent line", "❯ ", "────"].join("\n"), text, "claude")).toBe("submitted");
+    expect(classifySubmission(before, ["● Earlier assistant output", "first sent line", "second sent line", "third sent line", "❯ ", "────"].join("\n"), text, "claude")).toBe("uncertain");
     expect(classifySubmission(before, ["second sent line", "unrelated output", "second sent line", "❯ ", "────"].join("\n"), text, "claude")).toBe("uncertain");
     expect(classifySubmission(before, ["❯ first sent line", "second sent line", "third sent line"].join("\n"), text, "claude")).toBe("not-submitted");
   });
@@ -324,40 +335,19 @@ describe("classifySubmission", () => {
     ]);
     const before = "● Earlier assistant output\n❯ ";
 
-    expect(classifySubmission(before, tailWithoutComposer, text, "claude")).toBe("truncated");
+    expect(classifySubmission(before, tailWithoutComposer, text, "claude")).toBe("uncertain");
     expect(classifySubmission(before, collapsedComposer, text, "claude")).toBe("uncertain");
     expect(classifySubmission(before, collapsedTranscript, text, "claude")).toBe("uncertain");
   });
 
-  test("requires transcript evidence to be newer than an identical prompt in history", () => {
-    const text = "first sent line\nsecond sent line\nthird sent line";
-    const before = ["first sent line", "second sent line", "third sent line", "❯ "].join("\n");
-    const collapsed = ["first sent line", "second sent line", "third sent line", "❯ [Pasted text #1 +2 lines]"].join("\n");
-    const echoed = ["first sent line", "second sent line", "third sent line", "first sent line", "second sent line", "third sent line", "❯ "].join("\n");
-    const staleTailBefore = ["third sent line", "❯ "].join("\n");
-    const staleTailCollapsed = ["third sent line", "❯ [Pasted text #1 +2 lines]"].join("\n");
-    const partialHistory = ["first sent line", "❯ "].join("\n");
-    const completedAfterPartialHistory = ["first sent line", "first sent line", "second sent line", "third sent line", "❯ "].join("\n");
-
-    expect(classifySubmission(before, collapsed, text, "claude")).toBe("uncertain");
-    expect(classifySubmission(before, echoed, text, "claude")).toBe("submitted");
-    expect(classifySubmission(staleTailBefore, staleTailCollapsed, text, "claude")).toBe("uncertain");
-    expect(classifySubmission(partialHistory, completedAfterPartialHistory, text, "claude")).toBe("submitted");
-  });
-
-  test("requires the whole transcript echo to occupy one new contiguous region", () => {
-    const text = "first sent line\nsecond sent line\nthird sent line";
-    const staleHead = ["first sent line", "● Earlier assistant output", "❯ "].join("\n");
-    const staleHeadWithNewTail = ["first sent line", "● Earlier assistant output", "second sent line", "third sent line", "❯ "].join("\n");
-    const wholeNewRegion = ["first sent line", "● Earlier assistant output", "first sent line", "second sent line", "third sent line", "❯ "].join("\n");
-    const historicalWholePrompt = ["first sent line", "second sent line", "third sent line", "● Earlier assistant output", "❯ "].join("\n");
-    const historicalAndNewWholePrompt = ["first sent line", "second sent line", "third sent line", "● Earlier assistant output", "first sent line", "second sent line", "third sent line", "❯ "].join("\n");
-    const onlyNewMiddleLine = ["first sent line", "● Earlier assistant output", "second sent line", "❯ "].join("\n");
-
-    expect(classifySubmission(staleHead, staleHeadWithNewTail, text, "claude")).toBe("truncated");
-    expect(classifySubmission(staleHead, wholeNewRegion, text, "claude")).toBe("submitted");
-    expect(classifySubmission(historicalWholePrompt, historicalAndNewWholePrompt, text, "claude")).toBe("submitted");
-    expect(classifySubmission(staleHead, onlyNewMiddleLine, text, "claude")).toBe("uncertain");
+  test("unrelated transcript entries cannot stitch a full prompt together", () => {
+    const history = ["❯ Earlier request", "⏺ Earlier reply"];
+    const chrome = ["────", "❯ ", "────"];
+    const text = "first line\nsecond line\nlast line";
+    const entries = ["❯ first line", "", "⏺ acknowledgement", "", "❯ second line", "", "⏺ next turn", "", "❯ last line"];
+    const before = [...history, ...chrome].join("\n");
+    const after = [...history, ...entries, ...chrome].join("\n");
+    expect(classifySubmission(before, after, text, "claude")).not.toBe("submitted");
   });
 
   test("an unchanged frame with the text off the composer is uncertain", () => {
@@ -439,14 +429,9 @@ describe("classifySubmission", () => {
     expect(classifySubmission("> ", "> graphi", "hi", "claude")).toBe("uncertain");
   });
 
-  test("a submitted turn echoed in the transcript above an empty live composer is submitted", () => {
-    // Real claude layout (captured live): a submitted user message is re-rendered in
-    // the transcript with a "❯ " prefix, ABOVE the (now empty) live composer. The
-    // bottom-most composer line is empty, so the text has LEFT the composer — this
-    // must read as submitted, NOT a false not-submitted off the transcript echo.
-    const before = '❯ Try "write a test for <filepath>"';
-    const after = ["❯ respond with exactly: PONG-ALPHA", "", "● PONG-ALPHA", "", "────", "❯ ", "────", "  ⏵⏵ bypass permissions on · ← for agents"].join("\n");
-    expect(classifySubmission(before, after, "respond with exactly: PONG-ALPHA", "claude")).toBe("submitted");
+  test("a submitted turn above a separate empty live composer is submitted", async () => {
+    const { before, after, text } = await submissionFrames("claude", "short");
+    expect(classifySubmission(before, after, text, "claude")).toBe("submitted");
   });
 
   test("a genuine strand on the bottom-most composer line (no composer below) is not-submitted", () => {
@@ -468,12 +453,11 @@ describe("classifySubmission", () => {
 
   test("does not resend a head-truncated multi-line paste", async () => {
     const sent: string[][] = [];
-    const text = "first sent line\nsecond sent line\nthird sent line";
-    const truncated = await readFile(join(import.meta.dir, "fixtures", "composer", "claude-head-truncated-transcript.txt"), "utf8");
+    const { before, after, text } = await submissionFrames("claude", "head-lost");
     const result = await sendLiteral("wux_x", text, {
       backend: "claude",
       runner: recordingRunner(sent),
-      capture: frameCapture(["● Earlier assistant output\n❯ ", truncated]),
+      capture: frameCapture([before, after]),
       readiness: false,
       settleMs: 0,
     });
@@ -508,8 +492,10 @@ describe("sendLiteral readiness-gated path", () => {
   test("submits once after the typed text renders at-rest (claude)", async () => {
     const sent: string[][] = [];
     // before, 3 ready frames (text rendered, static, not busy) for the gate, then an echoed submitted turn.
-    const frames = ["❯ ", "❯ hello there", "❯ hello there", "❯ hello there", "❯ hello there\n✻ Working…\n❯ "];
-    const result = await sendLiteral("wux_x", "hello there", {
+    const { before, after, text } = await submissionFrames("claude", "short");
+    const draft = `❯ ${text}`;
+    const frames = [before, draft, draft, draft, after];
+    const result = await sendLiteral("wux_x", text, {
       backend: "claude",
       runner: recordingRunner(sent),
       capture: frameCapture(frames),
@@ -518,20 +504,21 @@ describe("sendLiteral readiness-gated path", () => {
     expect(result).toEqual({ submission: "submitted", retried: false });
     expect(enterCount(sent)).toBe(1);
     // The literal is typed in one -l (gate only the submit, never the type).
-    expect(sent.some((args) => args.includes("-l") && args.includes("hello there"))).toBe(true);
+    expect(sent.some((args) => args.includes("-l") && args.includes(text))).toBe(true);
   });
 
   test("re-confirms readiness then resends once when the first Enter stranded (codex)", async () => {
     const sent: string[][] = [];
-    const strand = "› queued instruction";
+    const { before, after, text } = await submissionFrames("codex", "repeated");
+    const strand = `› ${text}`;
     const frames = [
-      "› ", // before
+      before,
       strand, strand, strand, // pre-submit gate: ready (text present, idle, static)
       strand, // re-observe after first Enter: text still on composer → not-submitted
       strand, strand, strand, // re-gate before resend: ready again (Enter was dropped, pane idle)
-      "› queued instruction\n• Working (1s • esc to interrupt)\n› ", // re-observe after resend: echoed submitted turn
+      after, // observed turn after resend
     ];
-    const result = await sendLiteral("wux_x", "queued instruction", {
+    const result = await sendLiteral("wux_x", text, {
       backend: "codex",
       runner: recordingRunner(sent),
       capture: frameCapture(frames),
@@ -580,9 +567,10 @@ describe("sendLiteral readiness-gated path", () => {
 
   test("multi-line literal is typed in ONE -l and submitted with ONE Enter", async () => {
     const sent: string[][] = [];
-    const rendered = "❯ line one\n  line two";
-    const frames = ["❯ ", rendered, rendered, rendered, "❯ line one\nline two\n✻ Working…\n❯ "];
-    const result = await sendLiteral("wux_x", "line one\nline two", {
+    const { before, after, text } = await submissionFrames("claude", "whole");
+    const rendered = `❯ ${text}`;
+    const frames = [before, rendered, rendered, rendered, after];
+    const result = await sendLiteral("wux_x", text, {
       backend: "claude",
       runner: recordingRunner(sent),
       capture: frameCapture(frames),
@@ -591,7 +579,7 @@ describe("sendLiteral readiness-gated path", () => {
     expect(result).toEqual({ submission: "submitted", retried: false });
     const literalSends = sent.filter((args) => args.includes("-l"));
     expect(literalSends.length).toBe(1);
-    expect(literalSends[0]).toContain("line one\nline two");
+    expect(literalSends[0]).toContain(text);
     expect(enterCount(sent)).toBe(1); // one turn, not one Enter per line
   });
 
@@ -638,9 +626,10 @@ describe("sendLiteral legacy/degrade paths", () => {
   test("kill-switch (readiness:false) reverts to the legacy blind type+Enter+classify", async () => {
     const sent: string[][] = [];
     let captures = 0;
-    const frames = ["baseline", "baseline\n❯ do the thing\nthinking…\n❯ "]; // before, after (echoed submitted) — no gate captures
+    const { before, after, text } = await submissionFrames("claude", "whole");
+    const frames = [before, after];
     const next = frameCapture(frames);
-    const result = await sendLiteral("wux_x", "do the thing", {
+    const result = await sendLiteral("wux_x", text, {
       backend: "claude",
       readiness: false,
       settleMs: 0,
@@ -658,8 +647,9 @@ describe("sendLiteral legacy/degrade paths", () => {
 
   test("legacy path still does the single blind retry on not-submitted", async () => {
     const sent: string[][] = [];
-    const frames = ["baseline", "> printf 'hi'", "baseline\n> printf 'hi'\nworking…\n> "]; // before, after-1 (strand), after-retry (echoed submitted)
-    const result = await sendLiteral("wux_x", "printf 'hi'", {
+    const { before, after, text } = await submissionFrames("claude", "short");
+    const frames = [before, `❯ ${text}`, after];
+    const result = await sendLiteral("wux_x", text, {
       backend: "claude",
       readiness: false,
       settleMs: 0,
