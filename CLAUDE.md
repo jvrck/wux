@@ -49,7 +49,7 @@ The flow is **`index.ts` → `cli.ts` (parse + dispatch) → `commands/*` (orche
 
 Tests are colocated in `test/` and run on Bun's test runner. They exercise real `tmux` and the real filesystem, not mocks:
 
-- Register tmux-dependent cases with `tmuxTest` from `test/helpers.ts`. Bun reports them as skipped with the reason `tmux not on PATH` when tmux is missing. Keep independent assertions in ordinary tests.
+- Register tmux-dependent cases with `tmuxTest` from `test/helpers.ts`. If tmux is missing, the default reporter shows `tmux not on PATH` in the skipped test's name. Bun's agent mode hides skipped names. If the executable is present but broken, the tests run and surface the failure. Keep independent assertions in ordinary tests.
 - State is isolated by pointing `process.env.XDG_STATE_HOME` at a `tempState()` tmpdir inside the test and restoring it in `finally`; sessions are torn down with `killTmux`. Follow this setup/teardown pattern for any new run-touching test.
 - Pure functions (arg parsing via the exported `__test` bag in `cli.ts`, `validateRunName`, ssh arg building) are tested directly without tmux.
 

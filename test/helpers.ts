@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { runProcess, type ProcessResult } from "../src/runtime/process";
 
+// Check for the executable only so a broken tmux surfaces as a test failure.
 const tmuxPath = Bun.which("tmux");
 
 export function tmuxTest(name: string, body: (tmuxPath: string) => Promise<void>, timeout?: number): void {
   if (tmuxPath === null) {
-    test.skip(`${name} (tmux not on PATH)`);
+    test.skip(`${name} (tmux not on PATH)`, () => {});
     return;
   }
   test(name, () => body(tmuxPath), timeout);

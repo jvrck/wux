@@ -178,8 +178,6 @@ describe("claude backend", () => {
   });
 
   tmuxTest("preserves the run for every startup-observation tmux transport failure", async (tmuxPath) => {
-    expect(tmuxPath).not.toBe("");
-
     for (const [failure, backend] of [
       ["pane-dead", "#!/bin/sh\nprintf 'still running\\n'\nsleep 30\n"],
       ["remain-off", "#!/bin/sh\nprintf 'still running\\n'\nsleep 30\n"],
