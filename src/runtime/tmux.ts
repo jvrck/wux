@@ -377,6 +377,7 @@ export async function createSession(options: {
     if (env[WUX_TMUX_MOUSE_ENV] === "1") {
       await setSessionOption(options.session, "mouse", "on", connection);
     }
+
     const pipe = await runTmux(connection, [
       "pipe-pane",
       "-o",
@@ -387,7 +388,6 @@ export async function createSession(options: {
     if (pipe.code !== 0) {
       throw new WuxError(`failed to start pane logging: ${pipe.stderr || pipe.stdout}`.trim());
     }
-
   } catch (error) {
     if (sessionCreated && options.onSessionCreated) throw error;
     try {

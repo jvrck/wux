@@ -118,11 +118,22 @@ All four backends share the same lifecycle, metadata, logging, send/read, attach
 Interactive Claude runs use a 500 ms startup check. An observed startup exit
 produces the `exited-during-startup` result and a sanitized pane tail. All
 other launches, including Claude print mode, use a one-shot 25 ms check
-starting when wux releases the startup gate. A proven non-zero exit retains
-the run directory with failed metadata and a `launch-error` event containing
-the exit status and available output. A proven zero exit is finalized as
-stopped and `run` succeeds. Wux reports a startup-gate timeout only when it
-finds the gate's `.timed-out` marker.
+starting when wux releases the startup gate. Wux checks the pane again as it
+restores the session's inherited retention setting. A zero exit during launch
+stops the run and succeeds. The `create` event records
+`result: "exited-during-launch"`, `exitStatus: "0"`, and `paneTail` with the
+available output.
+
+A failed launch retains the run directory. Its `launch-error` event records
+`exitStatus`, `paneTail`, and one of three causes:
+
+- `pane-exit` means wux observed a dead pane. The status is a non-zero exit
+  code as a string, `"signal <n>"` for a reported signal such as `"signal 15"`,
+  or `"unknown"` when tmux supplies neither.
+- `startup-gate-timeout` requires the gate's `.timed-out` marker.
+- `setup-error` records a failure during launch setup. If the pane exited
+  successfully during setup, the event keeps `exitStatus: "0"` alongside the
+  setup error.
 
 A slow gate can start the backend after the 25 ms check has finished. An
 immediate exit can then be missed and follows the normal lifecycle for a later
