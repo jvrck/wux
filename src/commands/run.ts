@@ -8,6 +8,7 @@ import { createRunMeta, saveRun, type RunBackend } from "../runtime/runs";
 import { runDir, runsRoot } from "../runtime/state";
 import {
   ambientTmuxConnection,
+  connectionForMeta,
   createSession,
   discoverSocketPath,
   hasSession,
@@ -97,7 +98,8 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
       startupGatePath,
       env: tmuxEnv,
       connection,
-      onSessionCreated: () => {
+      onSessionCreated: (socketPath) => {
+        discoveredTmuxSocketPath = socketPath;
         sessionCreated = true;
       },
     });
@@ -261,9 +263,10 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
       // new-session succeeded, so retain launch evidence even if a later setup
       // operation failed before the creating socket could be persisted.
       const notes: string[] = [];
-      const retainedConnection = discoveredTmuxSocketPath
-        ? socketTmuxConnection(discoveredTmuxSocketPath, { executable: connection.executable, env: tmuxEnv })
-        : connection;
+      const retainedSocket = discoveredTmuxSocketPath
+        ? { tmuxSocketPath: discoveredTmuxSocketPath }
+        : { tmuxSocketUnknown: true as const };
+      const retainedConnection = connectionForMeta(retainedSocket, { executable: connection.executable, env: tmuxEnv });
       const pane = await paneDeadStatus(meta.tmuxSession, retainedConnection).catch(noteFailure(notes, "read pane status"));
       const exitStatus = pane?.state === "dead" ? pane.exitStatus : "unknown";
       const paneTail = await paneLogTail(join(dir, "pane.log"), STARTUP_PANE_TAIL_LINES).catch(noteFailure(notes, "read pane log")) ?? "";
@@ -271,7 +274,7 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
       const paneExitFailure = pane?.state === "dead" && exitStatus !== "0";
       const saveRetained = (status: "failed" | "running") => saveRun({
         ...meta,
-        ...(discoveredTmuxSocketPath !== undefined ? { tmuxSocketPath: discoveredTmuxSocketPath } : {}),
+        ...retainedSocket,
         status,
         updatedAt: new Date().toISOString(),
       }).catch(noteFailure(notes, "save retained metadata"));
@@ -284,6 +287,7 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
 
       let probe = await probeSession(meta.tmuxSession, retainedConnection).catch(noteFailure(notes, "check session"));
       let gone = probe?.state === "absent";
+      if (probe?.state === "unavailable") notes.push(unavailableTmuxMessage(retainedConnection, probe.detail));
       if (probe?.state === "live") {
         try {
           await killSession(meta.tmuxSession, retainedConnection);

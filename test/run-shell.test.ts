@@ -383,7 +383,7 @@ describe("shell run lifecycle", () => {
       await mkdir(bin, { recursive: true });
       await writeFile(
         fakeTmux,
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$WUX_TMUX_LOG\"\nfor arg in \"$@\"; do [ \"$arg\" = '#{socket_path}' ] && exit 71; done\nexec \"$WUX_REAL_TMUX\" \"$@\"\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$WUX_TMUX_LOG\"\ncase \" $* \" in *' display-message '*'#{socket_path}'*) exit 71 ;; esac\nexec \"$WUX_REAL_TMUX\" \"$@\"\n",
         "utf8",
       );
       await chmod(fakeTmux, 0o755);

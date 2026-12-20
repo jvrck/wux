@@ -14,8 +14,9 @@ export interface RunMeta {
   name: string;
   backend: RunBackend;
   tmuxSession: string;
-  // Present for every run created by current Wux. Omitted only by legacy state.
+  // A retained setup failure can explicitly mark its creating socket unknown.
   tmuxSocketPath?: string;
+  tmuxSocketUnknown?: true;
   cwd: string;
   owner: string;
   createdAt: string;

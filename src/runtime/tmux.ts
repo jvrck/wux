@@ -11,6 +11,7 @@ export type TmuxRunner = (args: string[]) => Promise<ProcessResult>;
 export interface TmuxConnection {
   executable: string;
   socketPath?: string;
+  socketUnknown?: true;
   env?: NodeJS.ProcessEnv;
   runner: TmuxRunner;
 }
@@ -23,6 +24,7 @@ export interface TmuxConnectionOptions {
 
 interface SocketMetadata {
   tmuxSocketPath?: unknown;
+  tmuxSocketUnknown?: true;
 }
 
 export type TmuxSessionState = "live" | "absent" | "unavailable";
@@ -44,6 +46,7 @@ export function socketTmuxConnection(socketPath: string, options: TmuxConnection
 }
 
 export function connectionForMeta(meta: SocketMetadata, options: TmuxConnectionOptions = {}): TmuxConnection {
+  if (meta.tmuxSocketUnknown) return { ...ambientTmuxConnection(options), socketUnknown: true };
   if (!Object.hasOwn(meta, "tmuxSocketPath")) return ambientTmuxConnection(options);
   if (typeof meta.tmuxSocketPath !== "string") {
     throw new WuxError("invalid tmuxSocketPath in run metadata: expected an absolute socket path");
@@ -52,6 +55,7 @@ export function connectionForMeta(meta: SocketMetadata, options: TmuxConnectionO
 }
 
 export function tmuxArgv(connection: TmuxConnection, subcommand: string[]): string[] {
+  if (connection.socketUnknown) throw new WuxError("creating tmux socket is unknown");
   return [
     connection.executable,
     ...(connection.socketPath !== undefined ? ["-S", connection.socketPath] : []),
@@ -113,6 +117,7 @@ export async function requireTmux(connection: TmuxConnection = ambientTmuxConnec
 }
 
 export async function probeSession(session: string, connection: TmuxConnection = ambientTmuxConnection()): Promise<TmuxSessionProbe> {
+  if (connection.socketUnknown) return { state: "unavailable", detail: "creating tmux socket is unknown" };
   const result = await runTmux(connection, ["has-session", "-t", exactTarget(session)]);
   if (result.code === 0) return { state: "live" };
   const detail = (result.stderr || result.stdout).trim();
@@ -155,7 +160,8 @@ export async function paneDeadStatus(session: string, connection: TmuxConnection
     return { state: "unavailable", ...(detail.length > 0 ? { detail } : {}) };
   }
   const [dead, status, signal] = result.stdout.trim().split(":");
-  if (dead !== "1") return { state: "live" };
+  if (dead === "0") return { state: "live" };
+  if (dead !== "1") return { state: "unavailable", detail: "pane state unavailable" };
   if (status) return { state: "dead", exitStatus: status };
   if (!signal) return { state: "dead", exitStatus: "unknown" };
   // tmux may format the signal as a short name (e.g. "term") or a number.
@@ -257,7 +263,7 @@ export async function createSession(options: {
   env?: NodeJS.ProcessEnv;
   connection?: TmuxConnection;
   // Lets runCommand retain launch evidence if setup fails after new-session.
-  onSessionCreated?: () => void;
+  onSessionCreated?: (socketPath?: string) => void;
   // Backward-compatible test injection; production callers pass `connection`.
   runner?: TmuxRunner;
 }): Promise<void> {
@@ -323,6 +329,7 @@ export async function createSession(options: {
           conf,
           "new-session",
           "-d",
+          "-P", "-F", "#{socket_path}",
           "-s",
           options.session,
           "-c",
@@ -330,7 +337,10 @@ export async function createSession(options: {
           ...launchCommand,
         ]);
         sessionCreated = result.code === 0;
-        if (sessionCreated) options.onSessionCreated?.();
+        if (sessionCreated) {
+          const path = result.stdout.trim();
+          options.onSessionCreated?.(isAbsolute(path) ? path : connection.socketPath);
+        }
         return result;
       } finally {
         // Restore inside the lock so the operator's global is back to baseline
