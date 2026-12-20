@@ -152,6 +152,32 @@ describe("shell run lifecycle", () => {
     }
   });
 
+  tmuxTest("records a pane exit when backend output matches the gate timeout message", async () => {
+    const temp = await tempState();
+    const old = process.env.XDG_STATE_HOME;
+    process.env.XDG_STATE_HOME = temp.stateHome;
+    try {
+      const name = uniqueRunName("shell-pane-exit");
+      const message = "wux: startup gate timed out waiting for readiness file";
+      const launch = runCommand({
+        backend: "shell",
+        name,
+        cwd: temp.root,
+        env: { SHELL: "/bin/sh", TMUX_TMPDIR: temp.root },
+        backendArgs: ["-c", 'echo "$1"; exit 3', "sh", message],
+      });
+      await expect(launch).rejects.toThrow(`pane exited (status 3): ${message}`);
+      const events = await readFile(join(runDir(name), "events.jsonl"), "utf8");
+      const records = events.trim().split("\n").map((line) => JSON.parse(line));
+      expect(records).toContainEqual(expect.objectContaining({
+        type: "launch-error", cause: "pane-exit", exitStatus: "3", paneTail: message,
+      }));
+    } finally {
+      process.env.XDG_STATE_HOME = old;
+      await temp.cleanup();
+    }
+  });
+
   tmuxTest("retains a startup gate timeout with its cause before the backend runs", async (realTmux) => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
