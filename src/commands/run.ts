@@ -43,7 +43,6 @@ export interface RunResult {
 // immediately after the backend starts without changing later run lifecycle.
 const CLAUDE_STARTUP_CHECK_MS = 500;
 const STARTUP_PANE_TAIL_LINES = 20;
-const STARTUP_GATE_TIMEOUT = "wux: startup gate timed out waiting for readiness file";
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 const CONTROL_EXCEPT_NEWLINE_RE = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g;
 
@@ -132,7 +131,7 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
       };
       const reportStartupExit = async (exitStatus: string): Promise<never> => {
         const paneTail = await paneLogTail(paneLog, STARTUP_PANE_TAIL_LINES);
-        if ((await exists(`${startupGatePath}.timed-out`)) || paneTail.includes(STARTUP_GATE_TIMEOUT)) {
+        if (await exists(`${startupGatePath}.timed-out`)) {
           throw new WuxError("startup gate timed out before claude launch; retry the run");
         }
         const probe = await probeSession(meta.tmuxSession, startupConnection);
@@ -242,7 +241,7 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
 
     async function reportLaunchFailure(exitStatus: string): Promise<never> {
       const paneTail = await paneLogTail(paneLog, STARTUP_PANE_TAIL_LINES);
-      const startupGateTimedOut = (await exists(`${startupGatePath}.timed-out`)) || paneTail.includes(STARTUP_GATE_TIMEOUT);
+      const startupGateTimedOut = await exists(`${startupGatePath}.timed-out`);
       const probe = await probeSession(meta.tmuxSession, startupConnection);
       if (probe.state === "unavailable") {
         throw new WuxError(unavailableTmuxMessage(startupConnection, probe.detail));
@@ -282,7 +281,7 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
       const paneLog = join(dir, "pane.log");
       const startupGatePath = join(dir, "startup-ready");
       const paneTail = await paneLogTail(paneLog, STARTUP_PANE_TAIL_LINES);
-      const startupGateTimedOut = (await exists(`${startupGatePath}.timed-out`)) || paneTail.includes(STARTUP_GATE_TIMEOUT);
+      const startupGateTimedOut = await exists(`${startupGatePath}.timed-out`);
       const pane = await paneDeadStatus(meta.tmuxSession, connection);
       const exitStatus = pane.state === "dead" ? pane.exitStatus : "unknown";
       const probe = await probeSession(meta.tmuxSession, connection);
