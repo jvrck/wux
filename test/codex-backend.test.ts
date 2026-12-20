@@ -6,15 +6,33 @@ import { codexCommand } from "../src/backends/codex";
 import { runCommand } from "../src/commands/run";
 import { runDir } from "../src/runtime/state";
 import { hasSession } from "../src/runtime/tmux";
-import { hasTmux, killTmux, tempState, waitForArgv } from "./helpers";
+import { killTmux, tempState, tmuxTest, waitForArgv } from "./helpers";
 
 function uniqueRunName(prefix: string): string {
   return `${prefix}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 describe("codex backend", () => {
-  test("resolves codex from PATH and records command metadata", async () => {
-    if (!(await hasTmux())) return;
+  test("resolves codex from PATH and builds its managed command", async () => {
+    const temp = await tempState();
+    const bin = temp.root;
+    const fakeCodex = join(bin, "codex");
+    const name = uniqueRunName("codex-fake");
+    try {
+      await writeFile(fakeCodex, "#!/bin/sh\n", { mode: 0o755 });
+      expect(await codexCommand({ PATH: bin })).toEqual([fakeCodex]);
+      expect(await codexCommand({ PATH: bin }, { notifyCommand: ["/tmp/wux-notify", name] })).toEqual([
+        fakeCodex,
+        "-c",
+        `notify=${JSON.stringify(["/tmp/wux-notify", name])}`,
+      ]);
+      expect(await backendCommand("codex", { PATH: bin })).toEqual([fakeCodex]);
+    } finally {
+      await temp.cleanup();
+    }
+  });
+
+  tmuxTest("records command metadata", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -27,14 +45,6 @@ describe("codex backend", () => {
       await mkdir(bin);
       await writeFile(fakeCodex, "#!/bin/sh\nprintf 'fake codex ready\\n'\nsleep 30\n", "utf8");
       await chmod(fakeCodex, 0o755);
-
-      expect(await codexCommand({ PATH: bin })).toEqual([fakeCodex]);
-      expect(await codexCommand({ PATH: bin }, { notifyCommand: ["/tmp/wux-notify", name] })).toEqual([
-        fakeCodex,
-        "-c",
-        `notify=${JSON.stringify(["/tmp/wux-notify", name])}`,
-      ]);
-      expect(await backendCommand("codex", { PATH: bin })).toEqual([fakeCodex]);
 
       await runCommand({
         backend: "codex",
@@ -82,8 +92,7 @@ describe("codex backend", () => {
     }
   });
 
-  test("persists backendArgs in run meta and passes them to the launched command", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("persists backendArgs in run meta and passes them to the launched command", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;

@@ -6,7 +6,7 @@ import { runCommand } from "../src/commands/run";
 import { sendCommand } from "../src/commands/send";
 import { DEFAULT_HANDOFF_PROMPT, DEFAULT_HANDOFF_TAIL, DEFAULT_HANDOFF_WAIT_MS } from "../src/runtime/prompts";
 import type { WaitResult } from "../src/commands/wait";
-import { hasTmux, killTmux, tempState } from "./helpers";
+import { killTmux, tempState, tmuxTest } from "./helpers";
 
 function uniqueRunName(prefix: string): string {
   return `${prefix}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -59,8 +59,7 @@ describe("handoff", () => {
     }
   });
 
-  test("sends prompt-file content, captures output, and appends handoff event", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("sends prompt-file content, captures output, and appends handoff event", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -92,8 +91,7 @@ describe("handoff", () => {
     }
   });
 
-  test("settles on the completion ladder before reading the pane", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("settles on the completion ladder before reading the pane", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -138,8 +136,7 @@ describe("handoff", () => {
     }
   });
 
-  test("--wait-ms 0 reads immediately and records a skipped settle", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("--wait-ms 0 reads immediately and records a skipped settle", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -175,8 +172,7 @@ describe("handoff", () => {
     }
   });
 
-  test("uses defaults and records default prompt metadata", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("uses defaults and records default prompt metadata", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;

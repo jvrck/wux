@@ -6,15 +6,14 @@ import { stopRun } from "../src/commands/stop";
 import { deriveStatus } from "../src/commands/status";
 import { loadRun } from "../src/runtime/runs";
 import { hasSession } from "../src/runtime/tmux";
-import { hasTmux, killTmux, tempState } from "./helpers";
+import { killTmux, tempState, tmuxTest, withTempState } from "./helpers";
 
 function uniqueRunName(prefix: string): string {
   return `${prefix}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 describe("stop", () => {
-  test("kills a live session with --yes and records stopped metadata and event", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("kills a live session with --yes and records stopped metadata and event", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -46,8 +45,7 @@ describe("stop", () => {
     }
   });
 
-  test("requires and honors interactive confirmation", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("requires and honors interactive confirmation", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -96,8 +94,7 @@ describe("stop", () => {
     }
   });
 
-  test("finalizes stopped when the tmux session vanished externally and exits success", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("finalizes stopped when the tmux session vanished externally and exits success", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -134,8 +131,7 @@ describe("stop", () => {
     }
   });
 
-  test("is a no-op success on an already-stopped run", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("is a no-op success on an already-stopped run", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -165,8 +161,13 @@ describe("stop", () => {
     }
   });
 
-  test("rejects missing runs and non-interactive unconfirmed live runs", async () => {
-    if (!(await hasTmux())) return;
+  test("rejects a missing run", async () => {
+    await withTempState(async () => {
+      await expect(stopRun({ name: "missing-stop", yes: true })).rejects.toThrow("run not found");
+    });
+  });
+
+  tmuxTest("rejects non-interactive unconfirmed live runs", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -174,8 +175,6 @@ describe("stop", () => {
     let unconfirmedCreated = false;
 
     try {
-      await expect(stopRun({ name: "missing-stop", yes: true })).rejects.toThrow("run not found");
-
       await runCommand({ backend: "shell", name: unconfirmed, cwd: temp.root });
       unconfirmedCreated = true;
       await expect(stopRun({ name: unconfirmed, yes: false, inputIsTTY: false })).rejects.toThrow("use --yes");

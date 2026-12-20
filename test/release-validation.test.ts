@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hasTmux } from "./helpers";
+import { tmuxTest } from "./helpers";
 
 const repoRoot = join(import.meta.dir, "..");
 
@@ -240,11 +240,9 @@ describe("release validation assets", () => {
     expect(docs).toContain("Confirm breaking changes and migration notes are explicit");
   });
 
-  test(
+  tmuxTest(
     "smoke script runs against a stamped local binary when tmux is available",
     async () => {
-      if (!(await hasTmux())) return;
-
       const version = "2099.01.04";
       const root = await mkdtemp(join(tmpdir(), "wux-release-validation-"));
       try {

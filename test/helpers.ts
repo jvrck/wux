@@ -1,10 +1,18 @@
+import { test } from "bun:test";
 import { lstat, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { runProcess, type ProcessResult } from "../src/runtime/process";
 
-export async function hasTmux(): Promise<boolean> {
-  return (await runProcess(["tmux", "-V"])).code === 0;
+// Check for the executable only so a broken tmux surfaces as a test failure.
+const tmuxPath = Bun.which("tmux");
+
+export function tmuxTest(name: string, body: (tmuxPath: string) => Promise<void>, timeout?: number): void {
+  if (tmuxPath === null) {
+    test.skip(`${name} (tmux not on PATH)`, () => {});
+    return;
+  }
+  test(name, () => body(tmuxPath), timeout);
 }
 
 // Poll an argv sentinel file written by a fake backend (one token per line) until
@@ -124,6 +132,19 @@ export async function tempState(): Promise<{ root: string; stateHome: string; cl
     stateHome,
     cleanup: () => rm(root, { recursive: true, force: true }),
   };
+}
+
+export async function withTempState(body: () => Promise<void>): Promise<void> {
+  const temp = await tempState();
+  const previous = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = temp.stateHome;
+  try {
+    await body();
+  } finally {
+    if (previous === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previous;
+    await temp.cleanup();
+  }
 }
 
 export async function tempConfig(): Promise<{ root: string; configHome: string; cleanup: () => Promise<void> }> {

@@ -8,7 +8,7 @@ import { runProcess } from "../src/runtime/process";
 import { loadRun, validateRunName } from "../src/runtime/runs";
 import { runDir, runsRoot, stateRoot } from "../src/runtime/state";
 import { hasSession } from "../src/runtime/tmux";
-import { hasTmux, killPrivateTmuxServer, killTmux, tempState, waitForArgv } from "./helpers";
+import { killPrivateTmuxServer, killTmux, tempState, tmuxTest, waitForArgv } from "./helpers";
 
 function uniqueRunName(prefix: string): string {
   return `${prefix}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -31,8 +31,7 @@ describe("state paths", () => {
 });
 
 describe("shell run lifecycle", () => {
-  test("creates tmux session, metadata, pane log, and events", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("creates tmux session, metadata, pane log, and events", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -70,8 +69,7 @@ describe("shell run lifecycle", () => {
     }
   });
 
-  test("uses RunOptions.env for creation and socket discovery", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("uses RunOptions.env for creation and socket discovery", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -106,10 +104,7 @@ describe("shell run lifecycle", () => {
     }
   });
 
-  test("rolls back through the creating connection when socket discovery fails", async () => {
-    if (!(await hasTmux())) return;
-    const realTmux = Bun.which("tmux");
-    if (!realTmux) return;
+  tmuxTest("rolls back through the creating connection when socket discovery fails", async (realTmux) => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -166,8 +161,7 @@ describe("shell run lifecycle", () => {
     expect(await backendCommand("shell", { SHELL: "/bin/sh" }, {}, ["-x"])).toEqual(["/bin/sh", "-x"]);
   });
 
-  test("persists shell backendArgs in run meta and passes them to the launched command", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("persists shell backendArgs in run meta and passes them to the launched command", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -214,8 +208,7 @@ describe("shell run lifecycle", () => {
     }
   });
 
-  test("uses exact tmux targets for session checks", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("uses exact tmux targets for session checks", async () => {
     const prefixSession = `wux_${uniqueRunName("prefix")}`;
     const existing = `${prefixSession}_long`;
     let created = false;
@@ -230,8 +223,7 @@ describe("shell run lifecycle", () => {
     }
   });
 
-  test("concurrent duplicate run creation preserves the winning run state", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("concurrent duplicate run creation preserves the winning run state", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -257,8 +249,7 @@ describe("shell run lifecycle", () => {
     }
   });
 
-  test("does not kill a pre-existing tmux session with the same name", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("does not kill a pre-existing tmux session with the same name", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;

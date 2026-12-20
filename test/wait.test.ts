@@ -7,7 +7,7 @@ import { runCommand } from "../src/commands/run";
 import { sendCommand } from "../src/commands/send";
 import { appendBackendSignal, appendEvent, readWaitSettled } from "../src/runtime/events";
 import { interruptSession, paneForegroundActivity } from "../src/runtime/tmux";
-import { hasTmux, killTmux, tempState } from "./helpers";
+import { killTmux, tempState, tmuxTest } from "./helpers";
 
 function uniqueRunName(prefix: string): string {
   return `${prefix}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -613,8 +613,7 @@ describe("wait", () => {
     await expect(waitCommand({ name: "bad", pollIntervalMs: 0 })).rejects.toThrow("--poll-interval-ms");
   });
 
-  test("CLI wait --json exits zero for a quiescent shell run", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("CLI wait --json exits zero for a quiescent shell run", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -644,8 +643,7 @@ describe("wait", () => {
     }
   });
 
-  test("a real silent-busy shell run (yes > /dev/null) resolves timeout, never done", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("a real silent-busy shell run (yes > /dev/null) resolves timeout, never done", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -677,8 +675,7 @@ describe("wait", () => {
     }
   }, 15_000);
 
-  test("a real idle shell run resolves done/quiescence (live no-regression)", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("a real idle shell run resolves done/quiescence (live no-regression)", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
