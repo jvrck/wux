@@ -114,3 +114,26 @@ tmuxTest("a shell inherits remain-on-exit after launch", async (tmux) => {
     expect(pane.stdout.trim()).toBe("1:0");
   });
 });
+
+tmuxTest("an unobserved exit after the retention toggle follows normal lifecycle", async (tmux) => {
+  await withLaunch(tmux, `
+case " $* " in
+  *" remain-on-exit off "*|*" -u "*" remain-on-exit "*)
+    "$REAL_TMUX" "$@" || exit 1
+    "$REAL_TMUX" send-keys -t '=wux_worker:' Enter || exit 1
+    i=0
+    while "$REAL_TMUX" has-session -t '=wux_worker' 2>/dev/null; do
+      i=$((i + 1))
+      [ "$i" -lt 100 ] || { echo "fixture timed out waiting for exit" >&2; exit 72; }
+      sleep 0.01
+    done
+    exit 0 ;;
+esac`, async ({ launch, dir }) => {
+    const result = await launch("read line; exit 0");
+    expect(result.code).toBe(0);
+    expect(JSON.parse(await readFile(join(dir, "meta.json"), "utf8")).status).toBe("running");
+    const events = await readFile(join(dir, "events.jsonl"), "utf8");
+    expect(events).toContain('"type":"create"');
+    expect(events).not.toContain("launch-error");
+  });
+});
