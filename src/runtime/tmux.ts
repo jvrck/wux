@@ -613,77 +613,85 @@ export function classifySubmission(before: string, after: string, text: string, 
   if (anchor.presence === "partial") return "uncertain";
 
   const beforeClean = stripAnsi(before);
-  if (beforeClean.trim().length === 0 || beforeClean === afterClean) return "uncertain";
-
-  const transcriptVerdict = classifyTranscriptEvidence(beforeClean, afterClean, needles);
-  if (transcriptVerdict !== undefined) return transcriptVerdict;
-
-  // Claude/Codex no longer promote a merely changed frame to `submitted`.
-  // A collapsed paste can hide every literal line, so no whole-text evidence is
-  // an honest `uncertain` verdict whether or not a composer marker survived.
-  if (isGatedBackend(backend)) return "uncertain";
-
-  // Text lingers in the frame but not on a composer line. Without a usable
-  // baseline (before-capture failed/empty) we cannot honestly say the frame
-  // advanced, so stay uncertain rather than risk a false success.
-  return beforeClean !== afterClean ? "submitted" : "uncertain";
-}
-
-// A transcript echo is submission evidence only when a complete ordered
-// occurrence is inside one contiguous region appended after the pre-send frame.
-// A tail without its head is distinct, but its tail must be in that new region:
-// historical text never proves delivery of this send.
-function classifyTranscriptEvidence(beforeClean: string, afterClean: string, needles: string[]): Submission | undefined {
-  const beforeTranscript = transcriptLines(beforeClean);
-  const afterTranscript = transcriptLines(afterClean);
-  const newRegion = appendedTranscriptRegion(beforeTranscript, afterTranscript);
-  if (newRegion === undefined) return undefined;
-  if (hasOrderedOccurrence(newRegion, needles)) return "submitted";
-
-  const head = needles[0];
-  const tail = needles.at(-1)!;
-  if (!newRegion.some((line) => line.includes(head)) && newRegion.some((line) => line.includes(tail))) return "truncated";
-  if (needles.some((needle) => newRegion.some((line) => line.includes(needle)))) return "uncertain";
-  return undefined;
-}
-
-// tmux captures can lose the top of a scrolling pane between samples. The only
-// trustworthy added region begins after the longest preserved tail of `before`
-// that is still the prefix of `after`; without such an anchor, strict callers
-// do not turn old transcript text into a successful send verdict.
-function appendedTranscriptRegion(before: string[], after: string[]): string[] | undefined {
-  if (before.length === 0) return after;
-  const longest = Math.min(before.length, after.length);
-  for (let overlap = longest; overlap > 0; overlap -= 1) {
-    const beforeTail = before.slice(-overlap);
-    if (beforeTail.every((line, index) => line.trimEnd() === after[index].trimEnd())) return after.slice(overlap);
+  if (backend !== "claude" && backend !== "codex") {
+    // Preserve the legacy changed-frame heuristic, including its absent-text fast path.
+    if (!needles.some((needle) => afterClean.includes(needle))) return "submitted";
+    return beforeClean.trim().length > 0 && beforeClean !== afterClean ? "submitted" : "uncertain";
   }
-  return undefined;
-}
-
-function transcriptLines(frame: string): string[] {
-  const lines = frame.split("\n");
-  let composerIndex = lines.length;
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    if (COMPOSER_LINE_RE.test(lines[index])) {
-      composerIndex = index;
-      break;
+  const previous = transcriptArea(beforeClean, backend);
+  const current = transcriptArea(afterClean, backend);
+  if (!previous || !current) return "uncertain";
+  const added = newTranscriptLines(previous, current);
+  const marker = backend === "claude" ? "❯" : "›";
+  let entry: string[] | undefined;
+  for (let i = 0; i < added.length; i++) {
+    if (!added[i].startsWith(marker + " ")) continue;
+    if (entry) return "uncertain"; // More than one new user turn cannot identify this send.
+    entry = [added[i].slice(marker.length).trim()];
+    while (/^\s+\S/.test(added[i + 1] ?? "")) entry.push(added[++i].trim());
+  }
+  if (!entry) return "uncertain";
+  // Rejoin wrapped display rows within each literal line. Distinct input lines
+  // must still appear in order, and the entire user entry must match.
+  let line = 0;
+  let wrapped = "";
+  for (const row of entry) {
+    wrapped = wrapped ? wrapped + " " + row : row;
+    if (wrapped === needles[line]) {
+      line++;
+      wrapped = "";
     }
   }
-  // When the TUI redraw omits its composer marker entirely, the whole captured
-  // frame is the only available transcript evidence. Do not let that omission
-  // revive the old changed-frame success path.
-  return lines.slice(0, composerIndex);
+  if (line === needles.length && !wrapped) return "submitted";
+  const echo = entry.join(" ");
+  const tail = needles[needles.length - 1];
+  if (needles.length > 1 && echo.length >= MIN_COMPOSER_SIGNATURE &&
+      needles.join(" ").endsWith(echo) && echo.endsWith(tail) && !echo.includes(needles[0])) return "truncated";
+  return "uncertain";
 }
 
-function hasOrderedOccurrence(lines: string[], needles: string[]): boolean {
-  let cursor = 0;
-  for (const needle of needles) {
-    const index = lines.findIndex((line, candidate) => candidate >= cursor && line.includes(needle));
-    if (index === -1) return false;
-    cursor = index + 1;
+function transcriptArea(frame: string, backend: "claude" | "codex"): string[] | undefined {
+  const lines = frame.split("\n");
+  const marker = backend === "claude" ? /^❯(?:\s|$)/ : /^›(?:\s|$)/;
+  let composer = lines.length - 1;
+  while (composer >= 0 && !marker.test(lines[composer])) composer--;
+  if (composer < 0) return undefined;
+  if (backend === "codex") {
+    // Transcript turns use the same glyph. Identify the live input by its footer.
+    const footer = lines.slice(composer + 1);
+    if (!footer.some((line) => /^  .*?(?: · |for shortcuts|context left)/i.test(line))) return undefined;
+    return lines.slice(0, composer);
   }
-  return true;
+  // Claude inserts new turns above the composer's horizontal border.
+  if (composer === 0 || !/^─{4,}\s*$/.test(lines[composer - 1])) return undefined;
+  return lines.slice(0, composer - 1);
+}
+
+function newTranscriptLines(before: string[], after: string[]): string[] {
+  // Use stable rows for alignment only. Keep the original rows for checking
+  // the user turn so whitespace or an assistant reply cannot stitch entries.
+  const stableRows = (lines: string[]) => lines.flatMap((line, index) => {
+    const text = line.trimEnd();
+    if (!/[\p{L}\p{N}]/u.test(text)) return [];
+    if (/^(?:[^❯›\s\p{L}\p{N}] .*…|[•◦] Working \(|\s*(?:└|⎿)\s*Tip:)/u.test(text)) return [];
+    return [{ text, index }];
+  });
+  const old = stableRows(before);
+  const now = stableRows(after);
+  // The viewport may scroll under a pinned header. Match the newest stable
+  // rows of the old view, requiring at least two. Prefer the longer match;
+  // if it is ambiguous, the later boundary cannot count the duplicate as new.
+  let longest = 1;
+  let boundary = after.length;
+  for (let end = 1; end < now.length; end++) {
+    let count = 0;
+    while (count < old.length && count <= end && old[old.length - 1 - count].text === now[end - count].text) count++;
+    if (count >= 2 && count >= longest) {
+      longest = count;
+      boundary = now[end].index + 1;
+    }
+  }
+  return after.slice(boundary);
 }
 
 // Readiness verdict for the pre-submit gate. Distinct from classifySubmission
