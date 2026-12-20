@@ -123,6 +123,8 @@ export async function probeSession(session: string, connection: TmuxConnection =
 }
 
 export function isDefinitivelyAbsentTmuxDetail(detail: string): boolean {
+  // A reachable server kept alive with exit-empty off replies this way when it has no sessions.
+  if (detail === "no current target") return true;
   return /can't find session|no server running on|no such file or directory|connection refused/i.test(detail);
 }
 
