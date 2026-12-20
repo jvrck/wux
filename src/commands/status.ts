@@ -4,7 +4,6 @@ import { listRunMetadata, listRuns, type ListRunOptions, type RunMeta, type RunS
 import {
   classifySessionLiveness,
   connectionForMeta,
-  hasSession,
   probeSession,
   type TmuxConnection,
   type TmuxSessionProbe,
@@ -43,11 +42,11 @@ export async function statusRows(): Promise<StatusRow[]> {
   const runs = await listRuns();
   const rows = await Promise.all(
     runs.map(async (run) => {
-      const [live, input] = await Promise.all([hasSession(run.tmuxSession, connectionForMeta(run)), lastInput(run.name)]);
+      const [probe, input] = await Promise.all([probeSession(run.tmuxSession, connectionForMeta(run)), lastInput(run.name)]);
       return {
         name: run.name,
         backend: run.backend,
-        status: deriveStatus(run, live),
+        status: run.status === "failed" && probe.state === "unavailable" ? "unknown" : deriveStatus(run, probe.state === "live"),
         owner: run.owner,
         cwd: run.cwd,
         lastInputBy: input.lastInputBy,
