@@ -115,18 +115,20 @@ All four backends share the same lifecycle, metadata, logging, send/read, attach
 
 `--json` prints the creation envelope `{name, tmuxSession, backend}`.
 
-After opening a new pane, `run` makes one bounded 25 ms launch observation; it
-does not watch, retry, or relaunch a worker. A non-zero or unknown pane exit in
-that window reports the proven exit status and a sanitized output tail. Its run
-directory is retained with `status: "failed"` and a `launch-error` event for
-inspection; the same name cannot be reused until the retained run is explicitly
-pruned. If the startup gate expires before the backend starts, the retained
-launch error names that timeout and includes the available pane status and tail.
-A proven zero exit in that window is retained and finalized as
-`status: "stopped"` with its exit status in the create event, and `run` succeeds.
-An exit later than this one-shot window follows normal lifecycle behavior. Wux
-never removes, renames, or links tmux sockets. A stale socket left by a crashed
-Wux-created server may remain; that cleanup is tracked separately.
+Interactive Claude runs use a 500 ms startup check. An observed startup exit
+produces the `exited-during-startup` result and a sanitized pane tail. All
+other launches, including Claude print mode, use a one-shot 25 ms check
+starting when wux releases the startup gate. A proven non-zero exit retains
+the run directory with failed metadata and a `launch-error` event containing
+the exit status and available output. A proven zero exit is finalized as
+stopped and `run` succeeds. Wux reports a startup-gate timeout only when it
+finds the gate's `.timed-out` marker.
+
+A slow gate can start the backend after the 25 ms check has finished. An
+immediate exit can then be missed and follows the normal lifecycle for a later
+exit. Once the session is gone, `status --json` reports absent liveness and
+`read --log` still reads the captured output. A retained run keeps its name
+until it is explicitly pruned. Wux never removes, renames, or links tmux sockets.
 
 ## Send
 

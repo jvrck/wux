@@ -17,8 +17,7 @@ intentionally not reproduced here.
 - Preserved non-zero immediate launch and startup-gate timeout failures with
   their cause, pane status/output when available, retained evidence, and
   explicit failed-run pruning; a proven zero launch exit is finalized as stopped.
-- Wux never removes, renames, or links tmux sockets; a stale socket left by a
-  crashed Wux-created server may remain while follow-up cleanup is considered.
+- Wux never removes, renames, or links tmux sockets.
 
 ## 2026.12.14
 
