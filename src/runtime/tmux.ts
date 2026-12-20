@@ -1,4 +1,5 @@
 import { mkdir, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { WuxError } from "./errors";
 import { withLock } from "./lock";
@@ -148,15 +149,18 @@ export type PaneDeadProbe =
 // query is distinct from a live pane: callers must not convert transport loss
 // into a clean startup or a fabricated backend exit.
 export async function paneDeadStatus(session: string, connection: TmuxConnection = ambientTmuxConnection()): Promise<PaneDeadProbe> {
-  const result = await runTmux(connection, ["display-message", "-p", "-t", exactPaneTarget(session), "-F", "#{pane_dead}:#{pane_dead_status}"]);
+  const result = await runTmux(connection, ["display-message", "-p", "-t", exactPaneTarget(session), "-F", "#{pane_dead}:#{pane_dead_status}:#{pane_dead_signal}"]);
   if (result.code !== 0) {
     const detail = (result.stderr || result.stdout).trim();
     return { state: "unavailable", ...(detail.length > 0 ? { detail } : {}) };
   }
-  const [dead, ...statusParts] = result.stdout.trim().split(":");
+  const [dead, status, signal] = result.stdout.trim().split(":");
   if (dead !== "1") return { state: "live" };
-  const status = statusParts.join(":").trim();
-  return { state: "dead", exitStatus: status.length > 0 ? status : "unknown" };
+  if (status) return { state: "dead", exitStatus: status };
+  if (!signal) return { state: "dead", exitStatus: "unknown" };
+  // tmux may format the signal as a short name (e.g. "term") or a number.
+  const name = "SIG" + signal.toUpperCase().replace(/^SIG/, "");
+  return { state: "dead", exitStatus: `signal ${constants.signals[name as NodeJS.Signals] ?? signal}` };
 }
 
 export function unavailableTmuxMessage(connection: TmuxConnection, detail?: string): string {

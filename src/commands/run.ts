@@ -173,27 +173,32 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
       if (exitAfterToggle !== undefined) await reportStartupExit(exitAfterToggle);
     } else {
       await delay(LAUNCH_CHECK_MS);
-      const pane = await paneDeadStatus(meta.tmuxSession, startupConnection);
-      if (pane.state === "dead" && pane.exitStatus === "0") {
-        await reportLaunchSuccess(pane.exitStatus);
-      } else if (pane.state === "dead" && /^[1-9]\d*$/.test(pane.exitStatus)) {
-        await reportLaunchFailure(pane.exitStatus);
-      } else {
-        if (pane.state === "unavailable") {
-          const probe = await probeSession(meta.tmuxSession, startupConnection);
-          if (probe.state !== "absent") throw new WuxError(unavailableTmuxMessage(startupConnection, probe.detail ?? pane.detail));
-        }
-        // A pane that vanishes while releasing retention has no observed exit status.
-        // Leave it to normal lifecycle reporting, just like an exit after launch.
+      if (!await observeLaunchExit()) {
         try {
           await restoreRemainOnExit(meta.tmuxSession, startupConnection);
         } catch (error) {
           if ((await probeSession(meta.tmuxSession, startupConnection)).state !== "absent") throw error;
         }
+        // Restoring inheritance leaves an already retained dead pane in place.
+        await observeLaunchExit();
       }
     }
     if (!launchExitFinalized) {
       await appendEvent(meta.name, { type: "create", backend: meta.backend, owner: meta.owner });
+    }
+
+    async function observeLaunchExit(): Promise<boolean> {
+      const pane = await paneDeadStatus(meta.tmuxSession, startupConnection);
+      if (pane.state === "dead") {
+        if (pane.exitStatus !== "0") await reportLaunchFailure(pane.exitStatus);
+        await reportLaunchSuccess(pane.exitStatus);
+        return true;
+      }
+      if (pane.state === "unavailable") {
+        const probe = await probeSession(meta.tmuxSession, startupConnection);
+        if (probe.state !== "absent") throw new WuxError(unavailableTmuxMessage(startupConnection, probe.detail ?? pane.detail));
+      }
+      return false;
     }
 
     async function reportLaunchSuccess(exitStatus: string): Promise<void> {
