@@ -268,6 +268,20 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
       const exitStatus = pane?.state === "dead" ? pane.exitStatus : "unknown";
       const paneTail = await paneLogTail(join(dir, "pane.log"), STARTUP_PANE_TAIL_LINES).catch(noteFailure(notes, "read pane log")) ?? "";
       const timedOut = await exists(join(dir, "startup-ready.timed-out")).catch(noteFailure(notes, "read timeout marker"));
+      const paneExitFailure = pane?.state === "dead" && exitStatus !== "0";
+      const saveRetained = (status: "failed" | "running") => saveRun({
+        ...meta,
+        ...(discoveredTmuxSocketPath !== undefined ? { tmuxSocketPath: discoveredTmuxSocketPath } : {}),
+        status,
+        updatedAt: new Date().toISOString(),
+      }).catch(noteFailure(notes, "save retained metadata"));
+      if (pane?.state !== "live") await saveRetained("failed");
+      await appendEvent(meta.name, {
+        type: "launch-error", backend: meta.backend, owner: meta.owner, exitStatus, paneTail,
+        cause: timedOut ? "startup-gate-timeout" : paneExitFailure ? "pane-exit" : "setup-error",
+        setupError: errorMessage(error),
+      }).catch(noteFailure(notes, "append launch-error"));
+
       let probe = await probeSession(meta.tmuxSession, retainedConnection).catch(noteFailure(notes, "check session"));
       let gone = probe?.state === "absent";
       if (probe?.state === "live") {
@@ -280,23 +294,14 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
           if (!gone) notes.push(`${probe?.state === "live" ? "session is still live" : "cleanup unconfirmed"}: ${errorMessage(cleanupError)}`);
         }
       }
-      await saveRun({
-        ...meta,
-        ...(discoveredTmuxSocketPath !== undefined ? { tmuxSocketPath: discoveredTmuxSocketPath } : {}),
-        status: gone ? "failed" : meta.status,
-        updatedAt: new Date().toISOString(),
-      }).catch(noteFailure(notes, "save retained metadata"));
-      await appendEvent(meta.name, {
-        type: "launch-error", backend: meta.backend, owner: meta.owner, exitStatus, paneTail,
-        cause: timedOut ? "startup-gate-timeout" : exitStatus === "unknown" ? "setup-error" : "pane-exit",
-        setupError: errorMessage(error),
-      }).catch(noteFailure(notes, "append launch-error"));
+      if (pane?.state === "live") await saveRetained(gone ? "failed" : "running");
 
       const causes: string[] = [];
-      if (exitStatus !== "unknown") causes.push(`pane exited (status ${exitStatus}): ${paneTail || "(no pane output captured)"}`);
+      if (paneExitFailure) causes.push(`pane exited (status ${exitStatus}): ${paneTail || "(no pane output captured)"}`);
       if (timedOut) causes.push(`startup gate timed out before backend launch (status ${exitStatus})`);
-      if (causes.length === 0 && notes.length === 0) throw error;
+      if (causes.length === 0 && notes.length === 0 && exitStatus !== "0") throw error;
       causes.push(causes.length ? `setup error: ${errorMessage(error)}` : errorMessage(error));
+      if (exitStatus === "0") causes.push("pane exited (status 0)");
       throw new WuxError([...causes, ...notes].join("; "));
     }
     try {
