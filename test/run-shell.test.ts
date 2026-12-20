@@ -256,6 +256,20 @@ describe("shell run lifecycle", () => {
     }
   });
 
+  tmuxTest("the operator monitor finishes when it misses an already-exited pane", async () => {
+    const temp = await tempState();
+    try {
+      await writeFile(join(temp.root, "startup-ready"), "ready\n");
+      const result = await runProcess(["/bin/sh", "-c", operatorMonitor(uniqueRunName("gone"), temp.root)], {
+        env: { ...process.env, TMUX: "", TMUX_TMPDIR: temp.root },
+        timeoutMs: 3000,
+      });
+      expect(result.code).toBe(0);
+    } finally {
+      await temp.cleanup();
+    }
+  });
+
   tmuxTest("keeps an operator socket that appears while launch waits on the Wux lock", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
@@ -280,10 +294,7 @@ describe("shell run lifecycle", () => {
       await withLock(join(temp.stateHome, "wux", "global-history-limit.lock"), async () => {
         launch = runCommand({ backend: "shell", name, cwd: temp.root, env, backendArgs: ["-c", "echo boom; exit 3"] });
         await waitForPath(dir);
-        const monitor = [
-          `until tmux has-session -t =wux_${name} 2>/dev/null; do sleep 0.005; done`,
-          `while [ "$(tmux display-message -p -t =wux_${name}: -F '#{pane_dead}' 2>/dev/null)" != 1 ]; do sleep 0.005; done`,
-        ].join("; ");
+        const monitor = operatorMonitor(name, dir);
         expect((await runProcess(["tmux", "new-session", "-d", "-s", operator, "/bin/sh", "-c", monitor], { env })).code).toBe(0);
         const socket = await runProcess(["tmux", "display-message", "-p", "-t", `=${operator}:`, "-F", "#{socket_path}"], { env });
         expect(socket.code).toBe(0);
@@ -577,6 +588,13 @@ describe("shell run lifecycle", () => {
     expect(result.stderr.length).toBeGreaterThan(0);
   });
 });
+
+function operatorMonitor(name: string, dir: string): string {
+  return [
+  `until tmux has-session -t =wux_${name} 2>/dev/null; do sleep 0.005; done`,
+  `while [ "$(tmux display-message -p -t =wux_${name}: -F '#{pane_dead}' 2>/dev/null)" != 1 ]; do sleep 0.005; done`,
+].join("; ");
+}
 
 async function waitForPath(path: string, timeoutMs = 5000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
