@@ -135,7 +135,7 @@ in `test/helpers.ts` for run-touching tests:
   its own private `TMUX_TMPDIR`; `bun test` is safe to run inside tmux without an
   external wrapper. Never add unguarded `tmux kill-server` calls in tests.
 
-- call `hasTmux()` and return early for tmux-dependent tests when unavailable;
+- register tmux-dependent cases with `tmuxTest` so Bun reports a skip with a reason when tmux is missing;
 - isolate state by temporarily setting `process.env.XDG_STATE_HOME` to
   `tempState().stateHome`;
 - restore the previous `XDG_STATE_HOME` in `finally`;

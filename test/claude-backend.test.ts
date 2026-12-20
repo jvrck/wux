@@ -8,7 +8,7 @@ import { runCommand } from "../src/commands/run";
 import { runProcess } from "../src/runtime/process";
 import { runDir } from "../src/runtime/state";
 import { hasSession } from "../src/runtime/tmux";
-import { hasTmux, killTmux, tempState, waitForArgv } from "./helpers";
+import { killTmux, tempState, tmuxTest, waitForArgv } from "./helpers";
 
 function uniqueRunName(prefix: string): string {
   return `${prefix}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -28,8 +28,29 @@ async function waitForPath(path: string): Promise<void> {
 }
 
 describe("claude backend", () => {
-  test("resolves claude from PATH and records command metadata", async () => {
-    if (!(await hasTmux())) return;
+  test("resolves claude from PATH and builds its managed command", async () => {
+    const temp = await tempState();
+    const bin = temp.root;
+    const fakeClaude = join(bin, "claude");
+    const name = uniqueRunName("claude-fake");
+    try {
+      await writeFile(fakeClaude, "#!/bin/sh\n", { mode: 0o755 });
+      expect(await claudeCommand({ PATH: bin })).toEqual([fakeClaude]);
+      const hooked = await claudeCommand({ PATH: bin }, { notifyCommand: ["/tmp/wux-notify", name] });
+      expect(hooked[0]).toBe(fakeClaude);
+      expect(hooked[1]).toBe("--settings");
+      const settings = JSON.parse(hooked[2]);
+      expect(settings.hooks.Stop[0].hooks[0]).toEqual({
+        type: "command",
+        command: `'/tmp/wux-notify' '${name}'`,
+      });
+      expect(await backendCommand("claude", { PATH: bin })).toEqual([fakeClaude]);
+    } finally {
+      await temp.cleanup();
+    }
+  });
+
+  tmuxTest("records command metadata", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -42,17 +63,6 @@ describe("claude backend", () => {
       await mkdir(bin);
       await writeFile(fakeClaude, "#!/bin/sh\nprintf 'fake claude ready\\n'\nsleep 30\n", "utf8");
       await chmod(fakeClaude, 0o755);
-
-      expect(await claudeCommand({ PATH: bin })).toEqual([fakeClaude]);
-      const hooked = await claudeCommand({ PATH: bin }, { notifyCommand: ["/tmp/wux-notify", name] });
-      expect(hooked[0]).toBe(fakeClaude);
-      expect(hooked[1]).toBe("--settings");
-      const settings = JSON.parse(hooked[2]);
-      expect(settings.hooks.Stop[0].hooks[0]).toEqual({
-        type: "command",
-        command: `'/tmp/wux-notify' '${name}'`,
-      });
-      expect(await backendCommand("claude", { PATH: bin })).toEqual([fakeClaude]);
 
       await runCommand({
         backend: "claude",
@@ -79,8 +89,7 @@ describe("claude backend", () => {
     }
   });
 
-  test("fails loudly when an interactive claude exits during startup", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("fails loudly when an interactive claude exits during startup", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -115,8 +124,7 @@ describe("claude backend", () => {
     }
   });
 
-  test("reports a tmux transport loss during startup without fabricating an exit", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("reports a tmux transport loss during startup without fabricating an exit", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -169,9 +177,7 @@ describe("claude backend", () => {
     }
   });
 
-  test("preserves the run for every startup-observation tmux transport failure", async () => {
-    if (!(await hasTmux())) return;
-    const tmuxPath = (await runProcess(["sh", "-c", "command -v tmux"])).stdout.trim();
+  tmuxTest("preserves the run for every startup-observation tmux transport failure", async (tmuxPath) => {
     expect(tmuxPath).not.toBe("");
 
     for (const [failure, backend] of [
@@ -246,8 +252,7 @@ describe("claude backend", () => {
     }
   });
 
-  test("leaves claude --print unchanged when it exits during startup", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("leaves claude --print unchanged when it exits during startup", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -276,8 +281,7 @@ describe("claude backend", () => {
     }
   });
 
-  test("leaves claude -p unchanged when it exits during startup", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("leaves claude -p unchanged when it exits during startup", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -306,8 +310,7 @@ describe("claude backend", () => {
     }
   });
 
-  test("does not treat backend input after -- as claude print mode", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("does not treat backend input after -- as claude print mode", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -376,8 +379,7 @@ describe("claude backend", () => {
     }
   });
 
-  test("persists backendArgs in run meta and passes them to the launched command", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("persists backendArgs in run meta and passes them to the launched command", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -427,8 +429,7 @@ describe("claude backend", () => {
     }
   });
 
-  test("omits backendArgs from meta when no -- passthrough is given", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("omits backendArgs from meta when no -- passthrough is given", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;

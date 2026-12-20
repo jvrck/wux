@@ -7,7 +7,7 @@ import { sendCommand } from "../src/commands/send";
 import type { ProcessResult } from "../src/runtime/process";
 import { loadRun, saveRun } from "../src/runtime/runs";
 import { ambientTmuxConnection, interruptSession } from "../src/runtime/tmux";
-import { hasTmux, killTmux, tempState } from "./helpers";
+import { killTmux, tempState, tmuxTest, withTempState } from "./helpers";
 
 function uniqueRunName(prefix: string): string {
   return `${prefix}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -35,8 +35,7 @@ describe("interruptSession", () => {
 });
 
 describe("interrupt", () => {
-  test("interrupts a live run, appends an event, and returns control to the shell", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("interrupts a live run, appends an event, and returns control to the shell", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -66,8 +65,13 @@ describe("interrupt", () => {
     }
   });
 
-  test("rejects missing, stopped, and cross-owner runs", async () => {
-    if (!(await hasTmux())) return;
+  test("rejects a missing run", async () => {
+    await withTempState(async () => {
+      await expect(interruptCommand({ name: "missing-run", forceOwner: false })).rejects.toThrow("run not found");
+    });
+  });
+
+  tmuxTest("rejects stopped and cross-owner runs", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -75,7 +79,6 @@ describe("interrupt", () => {
     let created = false;
 
     try {
-      await expect(interruptCommand({ name: "missing-run", forceOwner: false })).rejects.toThrow("run not found");
       await runCommand({ backend: "shell", name, cwd: temp.root });
       created = true;
       const meta = await loadRun(name);
@@ -92,8 +95,7 @@ describe("interrupt", () => {
     }
   });
 
-  test("rejects a run whose tmux session is gone (active metadata, no session)", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("rejects a run whose tmux session is gone (active metadata, no session)", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;

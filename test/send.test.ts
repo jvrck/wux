@@ -7,7 +7,7 @@ import { sendCommand } from "../src/commands/send";
 import type { ProcessResult } from "../src/runtime/process";
 import { loadRun, saveRun } from "../src/runtime/runs";
 import { classifyComposerReady, classifySubmission, sendLiteral } from "../src/runtime/tmux";
-import { hasTmux, killTmux, tempState } from "./helpers";
+import { killTmux, tempState, tmuxTest, withTempState } from "./helpers";
 
 function uniqueRunName(prefix: string): string {
   return `${prefix}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -26,8 +26,7 @@ function memoryIO() {
 }
 
 describe("send", () => {
-  test("sends literal punctuation, submits Enter, and appends byte-count event", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("sends literal punctuation, submits Enter, and appends byte-count event", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -54,8 +53,13 @@ describe("send", () => {
     }
   });
 
-  test("rejects missing, stopped, and absent-session runs", async () => {
-    if (!(await hasTmux())) return;
+  test("rejects a missing run", async () => {
+    await withTempState(async () => {
+      await expect(sendCommand({ name: "missing-run", text: "echo nope", forceOwner: false })).rejects.toThrow("run not found");
+    });
+  });
+
+  tmuxTest("rejects stopped and absent-session runs", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -63,7 +67,6 @@ describe("send", () => {
     let created = false;
 
     try {
-      await expect(sendCommand({ name: "missing-run", text: "echo nope", forceOwner: false })).rejects.toThrow("run not found");
       await runCommand({ backend: "shell", name, cwd: temp.root });
       created = true;
       const meta = await loadRun(name);
@@ -80,8 +83,7 @@ describe("send", () => {
     }
   });
 
-  test("enforces owner unless forced", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("enforces owner unless forced", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -104,8 +106,7 @@ describe("send", () => {
     }
   });
 
-  test("shell backend send returns a submitted verdict and records it on the event", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("shell backend send returns a submitted verdict and records it on the event", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -129,8 +130,7 @@ describe("send", () => {
     }
   });
 
-  test("send --json emits the submission envelope via the CLI", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("send --json emits the submission envelope via the CLI", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;

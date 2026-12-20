@@ -5,7 +5,7 @@ import { pruneRuns, formatPruneResult } from "../src/commands/prune";
 import { runCommand } from "../src/commands/run";
 import { statusJsonCommand } from "../src/commands/status";
 import { __test } from "../src/cli";
-import { hasTmux, killTmux, tempState } from "./helpers";
+import { killTmux, tempState, tmuxTest } from "./helpers";
 
 const { parseAgeOption } = __test;
 
@@ -73,8 +73,7 @@ describe("prune", () => {
     }
   });
 
-  test("skips live tmux sessions even when their files are old", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("skips live tmux sessions even when their files are old", async () => {
     const temp = await tempState();
     const previous = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -99,8 +98,7 @@ describe("prune", () => {
     }
   });
 
-  test("skips live tmux sessions when old metadata omits tmuxSession", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("skips live tmux sessions when old metadata omits tmuxSession", async () => {
     const temp = await tempState();
     const previous = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -527,8 +525,7 @@ describe("prune", () => {
     }
   });
 
-  test("--older-than 0 never lists a running run", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("--older-than 0 never lists a running run", async () => {
     const temp = await tempState();
     const previous = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;

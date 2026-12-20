@@ -6,7 +6,7 @@ import { runCommand } from "../src/commands/run";
 import { runProcess, type ProcessResult } from "../src/runtime/process";
 import { loadRun, saveRun } from "../src/runtime/runs";
 import { attachArgs, socketTmuxConnection } from "../src/runtime/tmux";
-import { hasTmux, killTmux, tempState } from "./helpers";
+import { killTmux, tempState, tmuxTest, withTempState } from "./helpers";
 
 function uniqueRunName(prefix: string): string {
   return `${prefix}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -53,8 +53,7 @@ describe("attach", () => {
     ).toThrow('unparseable TMUX value "malformed" differs from run server /tmp/wux.sock');
   });
 
-  test("records an attach event before handing off to tmux", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("records an attach event before handing off to tmux", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -84,8 +83,7 @@ describe("attach", () => {
     }
   });
 
-  test("uses switch-client when invoked from inside tmux", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("uses switch-client when invoked from inside tmux", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -115,8 +113,15 @@ describe("attach", () => {
     }
   });
 
-  test("rejects missing, stopped, absent-session, and tmux handoff failures", async () => {
-    if (!(await hasTmux())) return;
+  test("rejects a missing run", async () => {
+    await withTempState(async () => {
+      await expect(attachRun({ name: "missing-attach", runner: async () => ({ code: 0, stdout: "", stderr: "" }) })).rejects.toThrow(
+        "run not found",
+      );
+    });
+  });
+
+  tmuxTest("rejects stopped runs, absent sessions, and tmux handoff failures", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -128,10 +133,6 @@ describe("attach", () => {
     let failureCreated = false;
 
     try {
-      await expect(attachRun({ name: "missing-attach", runner: async () => ({ code: 0, stdout: "", stderr: "" }) })).rejects.toThrow(
-        "run not found",
-      );
-
       await runCommand({ backend: "shell", name: stopped, cwd: temp.root });
       stoppedCreated = true;
       await saveRun({ ...(await loadRun(stopped)), status: "stopped" });
@@ -161,8 +162,7 @@ describe("attach", () => {
     }
   });
 
-  test("uses exact targets for tmux session existence smoke", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("uses exact targets for tmux session existence smoke", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;

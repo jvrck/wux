@@ -5,15 +5,14 @@ import { markCommand } from "../src/commands/mark";
 import { formatStatusRows, statusJsonCommand, statusRows } from "../src/commands/status";
 import { runCommand } from "../src/commands/run";
 import { listRunMetadata, listRuns, loadRun } from "../src/runtime/runs";
-import { hasTmux, killTmux, tempState } from "./helpers";
+import { killTmux, tempState, tmuxTest } from "./helpers";
 
 function uniqueRunName(prefix: string): string {
   return `${prefix}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 describe("status and mark", () => {
-  test("lists live runs and persists mark events", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("lists live runs and persists mark events", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
@@ -54,8 +53,7 @@ describe("status and mark", () => {
     }
   });
 
-  test("reports absent sessions as unknown and permits stopped marks", async () => {
-    if (!(await hasTmux())) return;
+  tmuxTest("reports absent sessions as unknown and permits stopped marks", async () => {
     const temp = await tempState();
     const old = process.env.XDG_STATE_HOME;
     process.env.XDG_STATE_HOME = temp.stateHome;
