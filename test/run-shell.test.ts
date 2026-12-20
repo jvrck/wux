@@ -9,6 +9,7 @@ import { statusJsonCommand } from "../src/commands/status";
 import { withLock } from "../src/runtime/lock";
 import { runProcess } from "../src/runtime/process";
 import { loadRun, validateRunName } from "../src/runtime/runs";
+import { shellQuote } from "../src/runtime/shell";
 import { runDir, runsRoot, stateRoot } from "../src/runtime/state";
 import { hasSession } from "../src/runtime/tmux";
 import { killPrivateTmuxServer, killTmux, tempState, tmuxTest, waitForArgv, withTempState } from "./helpers";
@@ -285,17 +286,20 @@ describe("shell run lifecycle", () => {
       SHELL: "/bin/sh",
     } as NodeJS.ProcessEnv;
     const dir = join(temp.stateHome, "wux", "runs", name);
+    const monitorLog = join(temp.root, "operator-monitor.log");
+    let operatorCreated = false;
+    let launch: Promise<unknown> | undefined;
     let socketPath: string | undefined;
     let socketIdentity: { dev: number; ino: number } | undefined;
 
     try {
       await mkdir(socketParent, { recursive: true });
-      let launch: Promise<unknown> | undefined;
       await withLock(join(temp.stateHome, "wux", "global-history-limit.lock"), async () => {
         launch = runCommand({ backend: "shell", name, cwd: temp.root, env, backendArgs: ["-c", "echo boom; exit 3"] });
         await waitForPath(dir);
-        const monitor = operatorMonitor(name, dir);
+        const monitor = `exec 2>${shellQuote(monitorLog)}\n${operatorMonitor(name, dir)}`;
         expect((await runProcess(["tmux", "new-session", "-d", "-s", operator, "/bin/sh", "-c", monitor], { env })).code).toBe(0);
+        operatorCreated = true;
         const socket = await runProcess(["tmux", "display-message", "-p", "-t", `=${operator}:`, "-F", "#{socket_path}"], { env });
         expect(socket.code).toBe(0);
         socketPath = socket.stdout.trim();
@@ -306,14 +310,18 @@ describe("shell run lifecycle", () => {
       if (!launch) throw new Error("launch was not started");
       await expect(launch).rejects.toThrow(/pane exited \(status 3\):[\s\S]*boom/);
       await waitForTmuxSessionAbsence(operator, env);
+      const monitorError = (await readFile(monitorLog, "utf8")).trim();
+      if (monitorError) throw new Error(monitorError);
       if (!socketPath || !socketIdentity) throw new Error("operator socket was not recorded");
       const finalSocket = await lstat(socketPath);
       expect({ dev: finalSocket.dev, ino: finalSocket.ino }).toEqual(socketIdentity);
     } finally {
+      if (operatorCreated) await runProcess(["tmux", "kill-session", "-t", `=${operator}`], { env });
+      await launch?.catch(() => {});
       process.env.XDG_STATE_HOME = old;
       await temp.cleanup();
     }
-  });
+  }, 12_000);
 
   tmuxTest("uses RunOptions.env for creation and socket discovery", async () => {
     const temp = await tempState();
@@ -590,10 +598,17 @@ describe("shell run lifecycle", () => {
 });
 
 function operatorMonitor(name: string, dir: string): string {
-  return [
-  `until tmux has-session -t =wux_${name} 2>/dev/null; do sleep 0.005; done`,
-  `while [ "$(tmux display-message -p -t =wux_${name}: -F '#{pane_dead}' 2>/dev/null)" != 1 ]; do sleep 0.005; done`,
-].join("; ");
+  return `
+deadline=$(( $(date +%s) + 3 ))
+while [ "$(date +%s)" -lt "$deadline" ]; do
+  if [ -e ${shellQuote(join(dir, "startup-ready"))} ]; then
+    tmux has-session -t '=wux_${name}' 2>/dev/null || exit 0
+    [ "$(tmux display-message -p -t '=wux_${name}:' '#{pane_dead}' 2>/dev/null)" = 1 ] && exit 0
+  fi
+  sleep 0.005
+done
+echo 'operator monitor timed out waiting for the worker pane to exit' >&2
+exit 1`;
 }
 
 async function waitForPath(path: string, timeoutMs = 5000): Promise<void> {
