@@ -660,11 +660,18 @@ function transcriptArea(frame: string, backend: "claude" | "codex"): string[] | 
     // Transcript turns use the same glyph. Identify the live input by its footer.
     const footer = lines.slice(composer + 1);
     if (!footer.some((line) => /^  .*?(?: · |for shortcuts|context left)/i.test(line))) return undefined;
-    return lines.slice(0, composer);
+  } else {
+    // Claude inserts new turns above the composer's horizontal border.
+    if (composer === 0 || !/^─{4,}\s*$/.test(lines[composer - 1])) return undefined;
+    composer--;
   }
-  // Claude inserts new turns above the composer's horizontal border.
-  if (composer === 0 || !/^─{4,}\s*$/.test(lines[composer - 1])) return undefined;
-  return lines.slice(0, composer - 1);
+  const transcript = lines.slice(0, composer);
+  // The welcome card and its directory can survive the first send unchanged.
+  // When visible, transcript evidence starts at the first actual user turn.
+  const banner = transcript.findIndex((line) => /^\s*(?:[▐▛█▌]+.*Claude Code v|(?:│\s*)?>_ OpenAI Codex)/u.test(line));
+  if (banner < 0) return transcript;
+  const firstTurn = transcript.findIndex((line, i) => i > banner && marker.test(line));
+  return firstTurn < 0 ? [] : transcript.slice(firstTurn);
 }
 
 function newTranscriptLines(before: string[], after: string[]): string[] {

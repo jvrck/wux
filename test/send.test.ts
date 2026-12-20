@@ -340,6 +340,14 @@ describe("classifySubmission", () => {
     expect(classifySubmission(before, collapsedTranscript, text, "claude")).toBe("uncertain");
   });
 
+  test("a welcome card and working directory cannot establish a transcript anchor", () => {
+    const banner = ["  >_ OpenAI Codex (v0.179.0)", "     /tmp/sample", ""];
+    const chrome = ["› Ask Codex to do anything", "", "  ? for shortcuts"];
+    const before = [...banner, ...chrome].join("\n");
+    const after = [...banner, "› Hello", "", "• Working (0s)", "", ...chrome].join("\n");
+    expect(classifySubmission(before, after, "Hello", "codex")).toBe("uncertain");
+  });
+
   test("unrelated transcript entries cannot stitch a full prompt together", () => {
     const history = ["❯ Earlier request", "⏺ Earlier reply"];
     const chrome = ["────", "❯ ", "────"];
