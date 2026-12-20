@@ -231,7 +231,7 @@ tmuxTest("failed socket discovery keeps a same-named ambient decoy out of status
   await withLaunch(tmux, `
 case " $* " in
   *" display-message "*"#{socket_path}"*) echo "discovery interrupted" >&2; exit 71 ;;
-esac`, async ({ launch, cli }) => {
+esac`, async ({ launch, cli, dir }) => {
     expect((await launch("read line")).stderr).toContain("discovery interrupted");
     const socket = join(process.env.WUX_TEST_TMUX_ROOT!, `decoy-${crypto.randomUUID()}`);
     const decoy = (...args: string[]) => runProcess([tmux, "-S", socket, ...args]);
@@ -239,10 +239,11 @@ esac`, async ({ launch, cli }) => {
     const ambient = { TMUX: `${socket},0,0` };
     const status = await cli(["status", "--json"], ambient);
     expect(status.code).toBe(0);
-    expect(JSON.parse(status.stdout).runs[0]).toMatchObject({ derivedStatus: "failed", liveness: "absent" });
+    expect(JSON.parse(status.stdout)[0]).toMatchObject({ derivedStatus: "failed", liveness: "absent" });
     const pruned = await cli(["prune", "--older-than", "0"], ambient);
     expect(pruned.code).toBe(0);
     expect(pruned.stdout).toContain("worker");
+    await expect(readFile(join(dir, "meta.json"))).rejects.toMatchObject({ code: "ENOENT" });
     expect((await decoy("has-session", "-t", "=wux_worker")).code).toBe(0);
   });
 });
