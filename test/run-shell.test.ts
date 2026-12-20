@@ -11,7 +11,7 @@ import { runProcess } from "../src/runtime/process";
 import { loadRun, validateRunName } from "../src/runtime/runs";
 import { runDir, runsRoot, stateRoot } from "../src/runtime/state";
 import { hasSession } from "../src/runtime/tmux";
-import { killPrivateTmuxServer, killTmux, tempState, tmuxTest, waitForArgv } from "./helpers";
+import { killPrivateTmuxServer, killTmux, tempState, tmuxTest, waitForArgv, withTempState } from "./helpers";
 
 function uniqueRunName(prefix: string): string {
   return `${prefix}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -103,6 +103,30 @@ describe("shell run lifecycle", () => {
       process.env.XDG_STATE_HOME = old;
       await temp.cleanup();
     }
+  });
+
+  tmuxTest("prunes a failed run on a reachable empty server and preserves its socket", async (tmux) => {
+    await withTempState(async () => {
+      const name = uniqueRunName("empty-server");
+      // The suite preload owns this private socket and tears down its server after the tests.
+      const socket = join(process.env.WUX_TEST_TMUX_ROOT!, name);
+      const server = (...args: string[]) => runProcess([tmux, "-S", socket, ...args]);
+      const env = { TMUX: `${socket},0,0`, SHELL: "/bin/sh" };
+
+      expect((await server("-f", "/dev/null", "start-server", ";", "set", "-s", "exit-empty", "off")).code).toBe(0);
+      const { dev, ino } = await lstat(socket);
+      await expect(runCommand({ backend: "shell", name, cwd: process.cwd(), env, backendArgs: ["-c", "exit 3"] }))
+        .rejects.toThrow("pane exited (status 3)");
+      expect(await loadRun(name)).toMatchObject({ status: "failed", tmuxSocketPath: socket });
+      expect((await statusJsonCommand()).runs).toContainEqual(expect.objectContaining({
+        name, liveness: "absent", derivedStatus: "failed",
+      }));
+
+      expect((await pruneRuns({ olderThanMs: 0, dryRun: false })).entries).toContainEqual({ name, action: "pruned" });
+      await expect(stat(runDir(name))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await server("list-sessions")).toMatchObject({ code: 0, stdout: "" });
+      expect(await lstat(socket)).toMatchObject({ dev, ino });
+    });
   });
 
   tmuxTest("finalizes a proven zero launch exit as stopped", async () => {
