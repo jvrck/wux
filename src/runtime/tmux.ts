@@ -594,7 +594,7 @@ function composerTextAnchor(afterClean: string, needles: string[]): ComposerAnch
 
 // Pure classifier: takes captured frames and returns the verdict with no I/O.
 // Tests drive this with fixtures — do not reproduce live composer states.
-export function classifySubmission(before: string, after: string, text: string, backend?: string): Submission {
+export function classifySubmission(before: string, after: string, text: string, backend?: string, paneWidth?: number): Submission {
   if (backend === "shell") return "submitted";
 
   const needles = toNeedles(text);
@@ -624,59 +624,70 @@ export function classifySubmission(before: string, after: string, text: string, 
   // A freshly opened composer has no transcript yet. Its complete welcome
   // card can establish a boundary only while the same card remains visible.
   let added: string[];
-  if (previous.card !== undefined && previous.rows.length === 0) {
-    if (previous.card !== current.card) return "uncertain";
+  const firstSend = previous.card !== undefined && previous.rows.length === 0;
+  const marker = backend === "claude" ? "❯" : "›";
+  if (firstSend) {
+    if (previous.card !== current.card || !current.rows.find((row) => row.trim())?.startsWith(marker + " ")) return "uncertain";
+    if (current.rows.some((row) => welcomeBanner(row, backend))) return "uncertain";
     added = current.rows;
   } else {
     added = newTranscriptLines(previous.rows, current.rows);
   }
-  const marker = backend === "claude" ? "❯" : "›";
+  // A cleared screen may leave its previous composer in scrollback.
   if (added.some((row, i) => backend === "claude"
     ? /^❯(?:\s|$)/.test(row) && /^─{4,}\s*$/.test(added[i - 1] ?? "")
-    : /^›(?:\s|$)/.test(row) && /^  .*?(?: · |for shortcuts|context left)/i.test(added.slice(i + 1).find((line) => line.trim()) ?? ""))) return "uncertain";
+    : /^›(?:\s|$)/.test(row) && codexFooterRow(added.slice(i + 1).find((line) => line.trim()) ?? ""))) return "uncertain";
   let entry: string[] | undefined;
   let blanks = 0;
   let collecting = false;
+  const replyRow = /^(?:[⏺●•◦] |[^\w\s] .*(?:…| for \d))/;
   for (const row of added) {
     if (row.startsWith(marker + " ")) {
       if (entry) return "uncertain"; // More than one new user turn cannot identify this send.
-      entry = [row.slice(marker.length).trim()];
+      entry = [row.slice(marker.length + 1)];
       collecting = true;
+    } else if (firstSend && entry && !collecting && row.trim() && !row.startsWith("  ") && !replyRow.test(row)) {
+      return "uncertain";
     } else if (entry && collecting) {
       if (!row.trim()) blanks++;
-      else if (/^\s+\S/.test(row)) {
-        entry.push(...Array<string>(blanks).fill(""), row.trim());
+      else if (row.startsWith("  ")) {
+        entry.push(...Array<string>(blanks).fill(""), row.slice(2));
         blanks = 0;
-      } else collecting = false;
+      } else {
+        if (/^\s/.test(row)) return "uncertain";
+        if (firstSend && !replyRow.test(row)) return "uncertain";
+        collecting = false;
+      }
     }
   }
   if (!entry) return "uncertain";
-  const literal = text.trim().split("\n").map((row) => row.trim());
-  if (matchesTurn(entry, literal)) return "submitted";
+  const literal = text.split("\n");
+  const width = current.width ?? paneWidth;
+  if (matchesTurn(entry, literal, width)) return "submitted";
   // A surviving suffix must begin on a literal line boundary. The head can
   // occur inside a later line without that later line being the head.
   if (entry.join("").length < MIN_COMPOSER_SIGNATURE) return "uncertain";
-  const suffixStart = Math.max(literal.lastIndexOf(literal[0]) + 1, literal.length - entry.length);
+  const suffixStart = Math.max(1, literal.length - entry.length);
   const suffix = literal.slice(suffixStart);
-  if (suffix.some((_, index) => matchesTurn(entry, suffix.slice(index)))) return "truncated";
+  if (suffix.some((first, index) => first !== literal[0] && matchesTurn(entry, suffix.slice(index), width))) return "truncated";
   return "uncertain";
 }
 
 // Terminal wraps may fall at a space or inside a token. Consume each row
 // against one literal line, including paragraph breaks, before advancing.
-function matchesTurn(entry: string[], literal: string[]): boolean {
+function matchesTurn(entry: string[], literal: string[], width?: number): boolean {
   let line = 0;
   let offset = 0;
   for (const row of entry) {
     const wanted = literal[line];
     if (wanted === undefined || (!row && wanted !== "")) return false;
-    if (offset && wanted[offset] === " ") offset++;
+    if (offset && !wanted.startsWith(row, offset)) offset += /^ +/.exec(wanted.slice(offset))?.[0].length ?? 0;
     if (!wanted.startsWith(row, offset)) return false;
     offset += row.length;
     if (offset === wanted.length) {
       line++;
       offset = 0;
-    }
+    } else if (!row || Bun.stringWidth(row) + 2 !== width) return false;
   }
   return line === literal.length && offset === 0;
 }
@@ -684,6 +695,21 @@ function matchesTurn(entry: string[], literal: string[]): boolean {
 interface TranscriptArea {
   rows: string[];
   card?: string;
+  width?: number;
+}
+
+const codexModelStatus = /^  (?:gpt-|o\d)[^·]+ · (?:[~/]|[A-Za-z]:[\\/]).+$/i;
+
+function codexFooterRow(row: string): boolean {
+  return /^  (?:← for agents · )?\? for shortcuts(?:\s+⚠ .*|\s*)$/.test(row)
+    || codexModelStatus.test(row)
+    || /^  \d+% context left(?: · .*)?$/.test(row)
+    || /^\s+⚠ \d+ warnings? · f2 to view$/.test(row);
+}
+
+function welcomeBanner(row: string, backend: "claude" | "codex"): boolean {
+  return backend === "claude" ? /^\s*[▐▛█▌]+\s+Claude Code v/.test(row)
+    : /^\s*(?:│\s*)?>_ OpenAI Codex \(v[\d.]+\)/.test(row);
 }
 
 function transcriptArea(frame: string, backend: "claude" | "codex"): TranscriptArea | undefined {
@@ -692,25 +718,54 @@ function transcriptArea(frame: string, backend: "claude" | "codex"): TranscriptA
   let composer = lines.length - 1;
   while (composer >= 0 && !marker.test(lines[composer])) composer--;
   if (composer < 0) return undefined;
+  let width: number | undefined;
   if (backend === "codex") {
     // Transcript turns use the same glyph. Identify the live input by its footer.
-    const footer = lines.slice(composer + 1);
-    if (!footer.some((line) => /^  .*?(?: · |for shortcuts|context left)/i.test(line))) return undefined;
+    const footer = lines.slice(composer + 1).filter((row) => row.trim());
+    // The title on the model status row can wrap between it and the shortcuts.
+    const wrappedTitle = footer.length === 3 && codexModelStatus.test(footer[0])
+      && /^  \S/.test(footer[1]) && codexFooterRow(footer[2]);
+    if (!footer.length || !(wrappedTitle || footer.every(codexFooterRow))) return undefined;
+    if (lines[composer].trim() !== "›" && lines[composer + 1]?.trim()) return undefined;
   } else {
     // Claude inserts new turns above the composer's horizontal border.
     if (composer === 0 || !/^─{4,}\s*$/.test(lines[composer - 1])) return undefined;
     composer--;
+    width = lines[composer].trimEnd().length;
   }
   const transcript = lines.slice(0, composer);
-  // The welcome card and its directory can survive the first send unchanged.
-  // When visible, transcript evidence starts at the first actual user turn.
-  const banner = transcript.findIndex((line) => /^\s*(?:[▐▛█▌]+.*Claude Code v|(?:│\s*)?>_ OpenAI Codex)/u.test(line));
-  if (banner < 0) return { rows: transcript };
-  const firstTurn = transcript.findIndex((line, i) => i > banner && marker.test(line));
-  const cardEnd = firstTurn < 0 ? transcript.length : firstTurn;
-  const rows = transcript.slice(cardEnd);
-  if (transcript.slice(0, banner).some((row) => row.trim())) return { rows };
-  return { rows, card: transcript.slice(0, cardEnd).join("\n").replace(/\n+$/, "") };
+  const banner = transcript.findIndex((row) => welcomeBanner(row, backend));
+  if (banner < 0 && transcript.some((row) => /^│\s*(?:model|directory|permissions):|^▝▜█|^\s*▝▝\s+▝▝/.test(row))) {
+    const turn = transcript.findIndex((row) => marker.test(row));
+    return { rows: turn < 0 ? [] : transcript.slice(turn), width };
+  }
+  if (banner < 0) return { rows: transcript, width };
+  const turn = transcript.findIndex((row, i) => i > banner && marker.test(row));
+  // Even a damaged card must not contribute stable transcript rows.
+  const rows = turn < 0 ? [] : transcript.slice(turn);
+  const boxed = transcript[banner].startsWith("│");
+  const start = boxed ? banner - 1 : banner;
+  if (start < 0 || (boxed && !/^╭─+╮$/.test(transcript[start]))) return { rows, width };
+  if (lines.slice(0, start).some((row) => row.trim())) return { rows, width };
+  let end = banner + 2;
+  if (backend === "claude") {
+    if (!/^▝▜[█▌▀]+\s+\S/.test(transcript[banner + 1] ?? "")
+      || !/^\s*▝▝\s+▝▝\s+\S/.test(transcript[banner + 2] ?? "")) return { rows, width };
+    end++;
+  } else if (boxed) {
+    const bottom = transcript.findIndex((row, i) => i > banner && /^╰─+╯$/.test(row));
+    const body = transcript.slice(banner, bottom);
+    if (bottom < 0 || body.length !== 5 || !body.every((row) => /^│.*│$/.test(row)
+      && Bun.stringWidth(row) === transcript[start].length)
+      || !/^│ +│$/.test(body[1]) || !/^│\s*model:\s*\S.*│$/.test(body[2])
+      || !/^│\s*directory:\s*\S.*│$/.test(body[3]) || !/^│\s*permissions:\s*\S.*│$/.test(body[4])
+      || transcript[bottom].length !== transcript[start].length) return { rows, width };
+    end = bottom + 1;
+  } else if (!/^ {5}(?:[~/]|[A-Za-z]:[\\/])\S*/.test(transcript[banner + 1] ?? "")) return { rows, width };
+  const cardEnd = turn < 0 ? transcript.length : turn;
+  const preamble = transcript.slice(end, cardEnd).filter((row) => row.trim());
+  if (preamble.length && !(backend === "codex" && preamble.length === 1 && /^  Local +\^x b cycle$/.test(preamble[0]))) return { rows, width };
+  return { rows, width, card: transcript.slice(start, cardEnd).join("\n").trimEnd() };
 }
 
 function newTranscriptLines(before: string[], after: string[]): string[] {
@@ -873,7 +928,9 @@ async function waitForComposerReady(
 
 export async function sendLiteral(session: string, text: string, options: SendLiteralOptions = {}): Promise<SubmitResult> {
   const connection = options.connection ?? ambientTmuxConnection({ runner: options.runner });
-  const capture = options.capture ?? ((targetSession: string, tail: number) => capturePane(targetSession, tail, connection));
+  let paneWidth: number | undefined;
+  const recordWidth = options.backend === "codex" ? (width: number) => { paneWidth = width; } : undefined;
+  const capture = options.capture ?? ((targetSession: string, tail: number) => capturePane(targetSession, tail, connection, recordWidth));
   const target = exactPaneTarget(session);
   const backend = options.backend;
   const sleep = options.sleep ?? delay;
@@ -925,11 +982,11 @@ export async function sendLiteral(session: string, text: string, options: SendLi
   let retried = false;
 
   if (preReady === "busy") {
-    submission = classifySubmission(before, await probe(), text, backend);
+    submission = classifySubmission(before, await probe(), text, backend, paneWidth);
   } else {
     await sendKeysOnce(connection, target, session, ["Enter"], "submit text to");
     await sleep(settleMs);
-    submission = classifySubmission(before, await probe(), text, backend);
+    submission = classifySubmission(before, await probe(), text, backend, paneWidth);
 
     if (submission === "not-submitted") {
       // Strand evidence: the sent text is still on a composer line, so the Enter was
@@ -943,20 +1000,30 @@ export async function sendLiteral(session: string, text: string, options: SendLi
         retried = true;
         await sleep(settleMs);
       }
-      submission = classifySubmission(before, await probe(), text, backend);
+      submission = classifySubmission(before, await probe(), text, backend, paneWidth);
     }
   }
 
   return { submission, retried };
 }
 
-export async function capturePane(session: string, tail: number, connection: TmuxConnection = ambientTmuxConnection()): Promise<string> {
-  const result = await runTmux(connection, ["capture-pane", "-p", "-t", exactPaneTarget(session), "-S", `-${tail}`]);
+export async function capturePane(session: string, tail: number, connection: TmuxConnection = ambientTmuxConnection(), recordWidth?: (width: number) => void): Promise<string> {
+  const target = exactPaneTarget(session);
+  const args = ["capture-pane", "-p", "-t", target, "-S", `-${tail}`];
+  if (recordWidth) args.unshift("display-message", "-p", "-t", target, "#{pane_width}", ";");
+  const result = await runTmux(connection, args);
   if (result.code !== 0) {
     throw new WuxError(`failed to read ${session}: ${result.stderr || result.stdout}`.trim());
   }
 
-  const normalized = result.stdout.replace(/\r\n/g, "\n").replace(/\n+$/g, "");
+  let output = result.stdout;
+  if (recordWidth) {
+    const end = output.indexOf("\n");
+    if (end < 0 || !/^\d+$/.test(output.slice(0, end))) return "";
+    recordWidth(Number(output.slice(0, end)));
+    output = output.slice(end + 1);
+  }
+  const normalized = output.replace(/\r\n/g, "\n").replace(/\n+$/g, "");
   if (normalized.length === 0) return "";
   const lines = normalized.split("\n");
   return `${lines.slice(-tail).join("\n")}\n`;

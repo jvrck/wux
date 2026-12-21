@@ -717,7 +717,7 @@ export function renderSendResult(result: SendResult, json: boolean): { stdout?: 
     return { stdout: `sent ${result.bytes} bytes to ${result.name} (submitted${retried})\n` };
   }
   if (result.submission === "truncated") {
-    return { stderr: `wux: warning: ${result.name} paste head was lost (truncated); this is not a clean success\n` };
+    return { stderr: `wux: warning: ${result.name} paste head was lost (truncated${retried}); this is not a clean success\n` };
   }
   return { stderr: `wux: warning: ${result.name} may not have submitted (${result.submission}${retried})\n` };
 }

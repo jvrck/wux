@@ -64,7 +64,9 @@ for f in .claude/skills/wux-command/SKILL.md .agents/skills/wux-command/SKILL.md
   grep -Eq '^allowed-tools:' "$f"
   grep -Eq '^disable-model-invocation:[[:space:]]*true' "$f"
   grep -Eq 'open|send|read|interrupt|stop|view' "$f"
-  grep -Eq 'submitted|uncertain|not-submitted|truncated' "$f"
+  for verdict in submitted uncertain not-submitted truncated; do
+    grep -F -- '- `send` returns' "$f" | grep -Fq "\`$verdict\`" || exit 1
+  done
   grep -Eqi 'secret|truncat' "$f"
 done
 ```

@@ -98,7 +98,7 @@ export function sendPayload(resolved: ResolvedTarget, result: SendResult): Recor
   if (!submitted) {
     payload.warning =
       result.submission === "truncated"
-        ? `${result.name} paste head was lost (truncated); this is not a clean success`
+        ? `${result.name} paste head was lost (truncated${result.retried ? ", retried" : ""}); this is not a clean success`
         : `${result.name} may not have submitted (${result.submission}${result.retried ? ", retried" : ""}); this is not a clean success`;
   }
   return payload;

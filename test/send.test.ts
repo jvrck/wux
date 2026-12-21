@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { runCli } from "../src/cli";
 import { runCommand } from "../src/commands/run";
@@ -53,6 +53,33 @@ function collapsedCodexScript(ready: string, history: string, collapsed: string)
     "cat <<'AFTER'", history, collapsed, footer, "AFTER",
     "sleep 30",
   ].join("\n");
+}
+
+async function simulatedCodexSend(text: string, script: (ready: string) => string) {
+  const temp = await tempState();
+  const oldStateHome = process.env.XDG_STATE_HOME;
+  const oldReadiness = process.env.WUX_SEND_READINESS;
+  const bin = join(temp.root, "bin");
+  const executable = join(bin, "codex");
+  const ready = join(temp.root, "fake-ready");
+  const name = uniqueRunName("send-simulated-codex");
+  let created = false;
+  try {
+    process.env.XDG_STATE_HOME = temp.stateHome;
+    process.env.WUX_SEND_READINESS = "0";
+    await mkdir(bin);
+    await writeFile(executable, script(ready), { mode: 0o755 });
+    await runCommand({ backend: "codex", name, cwd: temp.root, env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` } });
+    created = true;
+    await waitForPath(ready);
+    return await sendCommand({ name, text, forceOwner: false });
+  } finally {
+    if (created) await killTmux(name);
+    if (oldReadiness === undefined) delete process.env.WUX_SEND_READINESS;
+    else process.env.WUX_SEND_READINESS = oldReadiness;
+    process.env.XDG_STATE_HOME = oldStateHome;
+    await temp.cleanup();
+  }
 }
 
 describe("send", () => {
@@ -185,107 +212,24 @@ describe("send", () => {
   });
 
   tmuxTest("simulated backend on a real pane: collapsed Codex transcript echo stays uncertain", async () => {
-    const temp = await tempState();
-    const oldStateHome = process.env.XDG_STATE_HOME;
-    const oldReadiness = process.env.WUX_SEND_READINESS;
-    process.env.XDG_STATE_HOME = temp.stateHome;
-    const bin = join(temp.root, "bin");
-    const fakeCodex = join(bin, "codex");
-    const ready = join(temp.root, "fake-ready");
-    const name = uniqueRunName("send-collapsed-codex");
-    let created = false;
-
-    try {
-      await mkdir(bin);
-      await writeFile(
-        fakeCodex,
-        collapsedCodexScript(ready, "• Earlier response\n  One more row", "› [Pasted text #1 +2 lines]\n\n› "),
-        "utf8",
-      );
-      await chmod(fakeCodex, 0o755);
-      await runCommand({ backend: "codex", name, cwd: temp.root, env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` } });
-      created = true;
-      await waitForPath(ready);
-      process.env.WUX_SEND_READINESS = "0";
-
-      expect(await sendCommand({ name, text: "first sent line\nsecond sent line\nthird sent line", forceOwner: false })).toMatchObject({ submission: "uncertain", retried: false });
-    } finally {
-      if (created) await killTmux(name);
-      if (oldReadiness === undefined) delete process.env.WUX_SEND_READINESS;
-      else process.env.WUX_SEND_READINESS = oldReadiness;
-      process.env.XDG_STATE_HOME = oldStateHome;
-      await temp.cleanup();
-    }
+    const text = "first sent line\nsecond sent line\nthird sent line";
+    const result = await simulatedCodexSend(text, (ready) =>
+      collapsedCodexScript(ready, "• Earlier response\n  One more row", "› [Pasted text #1 +2 lines]\n\n› "));
+    expect(result).toMatchObject({ submission: "uncertain", retried: false });
   });
 
   tmuxTest("simulated backend on a real pane: collapsed draft cannot reuse an identical historical prompt", async () => {
-    const temp = await tempState();
-    const oldStateHome = process.env.XDG_STATE_HOME;
-    const oldReadiness = process.env.WUX_SEND_READINESS;
-    process.env.XDG_STATE_HOME = temp.stateHome;
-    const bin = join(temp.root, "bin");
-    const fakeCodex = join(bin, "codex");
-    const ready = join(temp.root, "fake-ready");
-    const name = uniqueRunName("send-stale-codex");
     const text = "first sent line\nsecond sent line\nthird sent line";
-    let created = false;
-
-    try {
-      await mkdir(bin);
-      await writeFile(
-        fakeCodex,
-        collapsedCodexScript(ready, "› first sent line\n  second sent line\n  third sent line\n\n• Earlier reply", "› [Pasted text #1 +2 lines]"),
-        "utf8",
-      );
-      await chmod(fakeCodex, 0o755);
-      await runCommand({ backend: "codex", name, cwd: temp.root, env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` } });
-      created = true;
-      await waitForPath(ready);
-      process.env.WUX_SEND_READINESS = "0";
-
-      expect(await sendCommand({ name, text, forceOwner: false })).toMatchObject({ submission: "uncertain", retried: false });
-    } finally {
-      if (created) await killTmux(name);
-      if (oldReadiness === undefined) delete process.env.WUX_SEND_READINESS;
-      else process.env.WUX_SEND_READINESS = oldReadiness;
-      process.env.XDG_STATE_HOME = oldStateHome;
-      await temp.cleanup();
-    }
+    const result = await simulatedCodexSend(text, (ready) =>
+      collapsedCodexScript(ready, "› first sent line\n  second sent line\n  third sent line\n\n• Earlier reply", "› [Pasted text #1 +2 lines]"));
+    expect(result).toMatchObject({ submission: "uncertain", retried: false });
   });
 
   tmuxTest("simulated backend on a real pane: Codex cannot combine a historical head with a new tail", async () => {
-    const temp = await tempState();
-    const oldStateHome = process.env.XDG_STATE_HOME;
-    const oldReadiness = process.env.WUX_SEND_READINESS;
-    process.env.XDG_STATE_HOME = temp.stateHome;
-    const bin = join(temp.root, "bin");
-    const fakeCodex = join(bin, "codex");
-    const ready = join(temp.root, "fake-ready");
-    const name = uniqueRunName("send-stale-head-codex");
     const { dir, text } = await submissionFrames("codex", "stale-head-tail");
-    let created = false;
-
-    try {
-      await mkdir(bin);
-      await writeFile(
-        fakeCodex,
-        `#!/bin/sh\ntmux resize-window -t "$TMUX_PANE" -x 100 -y 32\nstty raw -echo opost onlcr\nprintf '\\033[?1049h'\ncat "${dir}/before.txt"\n: > ${JSON.stringify(ready)}\ndd bs=1 count=1 of=/dev/null 2>/dev/null\nprintf '\\033[2J\\033[H'\ncat "${dir}/after.txt"\nsleep 30\n`,
-        "utf8",
-      );
-      await chmod(fakeCodex, 0o755);
-      await runCommand({ backend: "codex", name, cwd: temp.root, env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` } });
-      created = true;
-      await waitForPath(ready);
-      process.env.WUX_SEND_READINESS = "0";
-
-      expect(await sendCommand({ name, text, forceOwner: false })).toMatchObject({ submission: "truncated", retried: false });
-    } finally {
-      if (created) await killTmux(name);
-      if (oldReadiness === undefined) delete process.env.WUX_SEND_READINESS;
-      else process.env.WUX_SEND_READINESS = oldReadiness;
-      process.env.XDG_STATE_HOME = oldStateHome;
-      await temp.cleanup();
-    }
+    const result = await simulatedCodexSend(text, (ready) =>
+      `#!/bin/sh\ntmux resize-window -t "$TMUX_PANE" -x 100 -y 32\nstty raw -echo opost onlcr\nprintf '\\033[?1049h'\ncat "${dir}/before.txt"\n: > ${JSON.stringify(ready)}\ndd bs=1 count=1 of=/dev/null 2>/dev/null\nprintf '\\033[2J\\033[H'\ncat "${dir}/after.txt"\nsleep 30\n`);
+    expect(result).toMatchObject({ submission: "truncated", retried: false });
   });
 });
 
