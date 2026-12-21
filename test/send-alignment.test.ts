@@ -186,3 +186,27 @@ test("a strict suffix can include a later copy of the first line", () => {
   expect(classifySubmission(history + claudeChrome, history + "❯ Surviving\n  Opening\n  Final line" + claudeChrome,
     literal, "claude")).toBe("truncated");
 });
+
+test("a clipped Codex card cannot provide two ordinary history rows", () => {
+  const fragment = "│ model: generic  │\n│ directory: /tmp │\n╰─────────────────╯";
+  expect(classifySubmission(fragment + codexChrome, fragment + "\n› Hello" + codexChrome, "Hello", "codex")).toBe("uncertain");
+});
+
+test("first-send evidence ends at assistant or working output", () => {
+  const card = "  >_ OpenAI Codex (v0.179.0)\n     /tmp/sample";
+  expect(classifySubmission(card + codexChrome, card + "\n› Hello\n• Done\nResume history" + codexChrome,
+    "Hello", "codex")).toBe("uncertain");
+});
+
+test("Codex accepts a wrapped status title followed by the shortcuts footer", () => {
+  const base = "› Old turn\n• Answer\n";
+  const chrome = "\n\n› Ask Codex to do anything\n\n  GPT-5 low · /tmp/sample\n  · Prior title\n  ← for agents · ? for shortcuts";
+  expect(classifySubmission(base + chrome, base + "› Hello" + chrome, "Hello", "codex")).toBe("submitted");
+});
+
+test("Codex can verify a mid-token wrap at the captured width", () => {
+  const base = "› Old turn\n• Answer\n";
+  const after = base + "› Long/token\n  /end" + codexChrome;
+  expect(classifySubmission(base + codexChrome, after, "Long/token/end", "codex", 12)).toBe("submitted");
+  expect(classifySubmission(base + codexChrome, after, "Long/token/end", "codex", 80)).toBe("uncertain");
+});
