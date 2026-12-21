@@ -13,6 +13,7 @@ const cases = {
 
 for (const backend of ["claude", "codex"]) {
   const expectations: Record<string, Submission> = { ...cases };
+  if (backend === "claude") expectations["head-only"] = "uncertain";
   if (backend === "codex") {
     expectations["stale-repaint"] = "uncertain";
     expectations["stale-head-tail"] = "truncated";

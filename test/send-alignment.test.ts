@@ -72,8 +72,9 @@ test("a missing first line can be a substring of the surviving suffix", async ()
 
 test("a hard wrap within a token preserves a complete user turn", () => {
   const history = "❯ Previous\n⏺ Answer\n";
-  const chrome = "\n────\n❯ \n────";
-  expect(classifySubmission(history + chrome, history + "❯ long/path/seg\n  ment/card\n  label" + chrome,
+  const rule = "─".repeat(15);
+  const chrome = "\n" + rule + "\n❯ \n" + rule;
+  expect(classifySubmission(history + chrome, history + "❯ long/path/seg\n  ment/card label" + chrome,
     "long/path/segment/card label", "claude")).toBe("submitted");
 });
 
@@ -111,3 +112,77 @@ for (const viewport of ["clear", "grow"] as const) {
     expect(classifySubmission(pane(before.join("\n")), pane([...rows, ...repaint].join("\n")), ok, "claude")).toBe("uncertain");
   });
 }
+
+const claudeChrome = "\n" + "─".repeat(24) + "\n❯ \n" + "─".repeat(24);
+const codexChrome = "\n› Ask Codex to do anything\n\n  ? for shortcuts";
+const history = "❯ Previous request\n⏺ Previous answer\n";
+
+test("a duplicated baseline block cannot identify the later turn", () => {
+  expect(classifySubmission(history + history + claudeChrome, history + "❯ Hello" + claudeChrome,
+    "Hello", "claude")).toBe("uncertain");
+});
+
+test("the first of two new turns cannot confirm the send", () => {
+  expect(classifySubmission(history + claudeChrome, history + "❯ Hello\n⏺ OK\n❯ Another" + claudeChrome,
+    "Hello", "claude")).toBe("uncertain");
+});
+
+for (const [name, prefix, card] of [
+  ["content above the card", "Old viewport\n", "  >_ OpenAI Codex (v0.179.0)\n     /tmp/sample"],
+  ["lone banner", "", "  >_ OpenAI Codex (v0.179.0)"],
+  ["boxed card missing its bottom border", "", "╭────────────────────────────╮\n│ >_ OpenAI Codex (v0.179.0) │\n│ directory: /tmp/sample     │"],
+  ["card with older content beneath it", "", "  >_ OpenAI Codex (v0.179.0)\n     /tmp/sample\n• Prior answer"],
+]) {
+  test(`no first-send credit for ${name}`, () => {
+    const before = prefix + card;
+    expect(classifySubmission(before + codexChrome, before + "\n› Hello" + codexChrome, "Hello", "codex")).toBe("uncertain");
+  });
+}
+
+test("a second welcome card after the echoed turn is late history (composed from real rows)", async () => {
+  const before = (await file("codex-welcome-before")).split("\n");
+  const after = (await file("codex-welcome-after")).split("\n");
+  const composer = after.findIndex((row) => row.startsWith("› Ask Codex"));
+  const card = before.slice(0, before.findIndex((row) => row.startsWith("› ")));
+  expect(composer).toBeGreaterThan(0);
+  expect(classifySubmission(pane(before.join("\n")), pane([...after.slice(0, composer), ...card, ...after.slice(composer)].join("\n")),
+    "Reply only with CHECK-01.", "codex")).toBe("uncertain");
+});
+
+test("welcome rows cannot serve as ordinary transcript history", () => {
+  const old = "  >_ OpenAI Codex (v0.179.0)\n     /tmp/old\ncommon row one\ncommon row two";
+  const fresh = old.replace("/old", "/fresh");
+  expect(classifySubmission(old + codexChrome, fresh + "\n› Hello" + codexChrome, "Hello", "codex")).toBe("uncertain");
+});
+
+for (const [backend, marker, chrome] of [["claude", "❯", claudeChrome], ["codex", "›", codexChrome]] as const) {
+  const base = marker + " Previous request\n• Answer\n";
+  const verdict = (echo: string, literal: string) =>
+    classifySubmission(base + chrome, base + marker + " " + echo + chrome, literal, backend);
+  test(`${backend} preserves leading indentation on each line`, () => {
+    expect(verdict("if flag:\n      act()", "if flag:\n    act()")).toBe("submitted");
+    expect(verdict("if flag:\n  act()", "if flag:\n    act()")).toBe("uncertain");
+    expect(verdict("act()", "    act()")).toBe("uncertain");
+  });
+  test(`${backend} cannot join two short lines into a token`, () => {
+    expect(verdict("/one/\n  two", "/one/two")).toBe("uncertain");
+  });
+}
+
+test("a genuine edge wrap can consume a run of spaces", () => {
+  const stem = "x".repeat(22);
+  expect(classifySubmission(history + claudeChrome, history + "❯ " + stem + "\n  end" + claudeChrome,
+    stem + "   end", "claude")).toBe("submitted");
+});
+
+test("Codex text mentioning context left cannot substitute for the live composer footer", () => {
+  const base = "› Old turn\n• Answer\n";
+  const after = base + "› Hello\n• Old reply\n› Newest user turn\n  discuss context left in this example";
+  expect(classifySubmission(base + codexChrome, after, "Hello", "codex")).toBe("uncertain");
+});
+
+test("a strict suffix can include a later copy of the first line", () => {
+  const literal = "Opening\nMissing\nSurviving\nOpening\nFinal line";
+  expect(classifySubmission(history + claudeChrome, history + "❯ Surviving\n  Opening\n  Final line" + claudeChrome,
+    literal, "claude")).toBe("truncated");
+});

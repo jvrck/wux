@@ -192,6 +192,7 @@ describe("mcp tools — send payload shaping (unit)", () => {
       expect(payload.submitted).toBe(false);
       expect(typeof payload.warning).toBe("string");
       expect(payload.warning as string).toContain(submission);
+      expect(payload.warning as string).toContain("retried");
       if (submission === "truncated") expect(payload.warning as string).toContain("head was lost");
     }
   });

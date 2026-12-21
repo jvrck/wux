@@ -638,6 +638,7 @@ describe("dispatch", () => {
     const truncated = __test.renderSendResult({ ...base, submission: "truncated", retried: false }, false);
     expect(truncated.stdout).toBeUndefined();
     expect(truncated.stderr).toContain("head was lost");
+    expect(__test.renderSendResult({ ...base, submission: "truncated", retried: true }, false).stderr).toContain("retried");
     const json = __test.renderSendResult({ ...base, submission: "not-submitted", retried: true }, true);
     expect(json.stderr).toBeUndefined();
     expect(JSON.parse(json.stdout as string)).toEqual({ name: "r", submission: "not-submitted", retried: true, bytes: 5 });
