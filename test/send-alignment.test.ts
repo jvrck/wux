@@ -79,3 +79,16 @@ test("a wrapped tip disappearing leaves the preceding transcript as the anchor",
   const after = busy.slice(0, start) + "⏺ COPPER\n\n❯ Next turn\n\n────\n❯ \n────";
   expect(classifySubmission(busy, after, "Next turn", "claude")).toBe("submitted");
 });
+
+test("first Codex send below an intact captured welcome card", async () => {
+  const before = pane(await file("codex-welcome-before"));
+  const after = pane(await file("codex-welcome-after"));
+  expect(classifySubmission(before, after, "Reply only with CHECK-01.", "codex")).toBe("submitted");
+});
+
+test("first Codex send after the animated welcome card changes", async () => {
+  const before = pane(await file("codex-animated-before"));
+  const after = pane(await file("codex-animated-after"));
+  expect(classifySubmission(before, after,
+    "Print the numbers 1 to 100, one per line. Finish with COUNTED on a separate line.", "codex")).toBe("uncertain");
+});

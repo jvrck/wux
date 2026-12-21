@@ -39,6 +39,22 @@ async function waitForPath(path: string): Promise<void> {
   throw new Error(`timed out waiting for ${path}`);
 }
 
+// Repaint the simulated backend's screen without retaining the old composer in scrollback.
+function collapsedCodexScript(ready: string, history: string, collapsed: string): string {
+  const footer = "  ? for shortcuts";
+  return [
+    "#!/bin/sh",
+    "stty raw -echo opost onlcr",
+    "printf '\\033[?1049h'",
+    "cat <<'BEFORE'", history, "› ", footer, "BEFORE",
+    `: > ${JSON.stringify(ready)}`,
+    "dd bs=1 count=1 of=/dev/null 2>/dev/null",
+    "printf '\\033[2J\\033[H'",
+    "cat <<'AFTER'", history, collapsed, footer, "AFTER",
+    "sleep 30",
+  ].join("\n");
+}
+
 describe("send", () => {
   tmuxTest("sends literal punctuation, submits Enter, and appends byte-count event", async () => {
     const temp = await tempState();
@@ -168,7 +184,7 @@ describe("send", () => {
     }
   });
 
-  tmuxTest("a real collapsed Codex paste stays uncertain", async () => {
+  tmuxTest("simulated backend on a real pane: collapsed Codex transcript echo stays uncertain", async () => {
     const temp = await tempState();
     const oldStateHome = process.env.XDG_STATE_HOME;
     const oldReadiness = process.env.WUX_SEND_READINESS;
@@ -183,7 +199,7 @@ describe("send", () => {
       await mkdir(bin);
       await writeFile(
         fakeCodex,
-        `#!/bin/sh\nprintf 'Codex ready\\n'\n: > ${JSON.stringify(ready)}\nstty raw -echo\ndd bs=1 count=1 of=/dev/null 2>/dev/null\nprintf '› [Pasted text #1 +2 lines]\\n'\nsleep 30\n`,
+        collapsedCodexScript(ready, "• Earlier response\n  One more row", "› [Pasted text #1 +2 lines]\n\n› "),
         "utf8",
       );
       await chmod(fakeCodex, 0o755);
@@ -202,7 +218,7 @@ describe("send", () => {
     }
   });
 
-  tmuxTest("a real collapsed Codex paste cannot reuse an identical historical prompt", async () => {
+  tmuxTest("simulated backend on a real pane: collapsed draft cannot reuse an identical historical prompt", async () => {
     const temp = await tempState();
     const oldStateHome = process.env.XDG_STATE_HOME;
     const oldReadiness = process.env.WUX_SEND_READINESS;
@@ -218,7 +234,7 @@ describe("send", () => {
       await mkdir(bin);
       await writeFile(
         fakeCodex,
-        `#!/bin/sh\nprintf 'first sent line\\nsecond sent line\\nthird sent line\\n› \\n'\n: > ${JSON.stringify(ready)}\nstty raw -echo\ndd bs=1 count=1 of=/dev/null 2>/dev/null\nprintf '› [Pasted text #1 +2 lines]\\n'\nsleep 30\n`,
+        collapsedCodexScript(ready, "› first sent line\n  second sent line\n  third sent line\n\n• Earlier reply", "› [Pasted text #1 +2 lines]"),
         "utf8",
       );
       await chmod(fakeCodex, 0o755);
@@ -237,7 +253,7 @@ describe("send", () => {
     }
   });
 
-  tmuxTest("a real Codex pane cannot combine a historical head with a new tail", async () => {
+  tmuxTest("simulated backend on a real pane: Codex cannot combine a historical head with a new tail", async () => {
     const temp = await tempState();
     const oldStateHome = process.env.XDG_STATE_HOME;
     const oldReadiness = process.env.WUX_SEND_READINESS;
@@ -312,17 +328,16 @@ describe("classifySubmission", () => {
     expect(classifySubmission("> printf 'hi'", "working…\n> ", "printf 'hi'", "claude")).toBe("uncertain");
   });
 
-  test("classifies ordered whole-text transcript evidence without accepting a truncated paste", async () => {
+  test("classifies ordered whole-text transcript evidence without accepting a truncated paste", () => {
     const text = "first sent line\nsecond sent line\nthird sent line";
-    const fixture = await readFile(join(import.meta.dir, "fixtures", "composer", "claude-head-truncated-transcript.txt"), "utf8");
-    const before = "● Earlier assistant output\n❯ ";
-
-    expect(classifySubmission(before, fixture, text, "claude")).toBe("uncertain");
-    expect(classifySubmission(before, ["first sent line", "❯ ", "────"].join("\n"), text, "claude")).toBe("uncertain");
-    expect(classifySubmission(before, ["first sent line", "third sent line", "❯ ", "────"].join("\n"), text, "claude")).toBe("uncertain");
-    expect(classifySubmission(before, ["● Earlier assistant output", "first sent line", "second sent line", "third sent line", "❯ ", "────"].join("\n"), text, "claude")).toBe("uncertain");
-    expect(classifySubmission(before, ["second sent line", "unrelated output", "second sent line", "❯ ", "────"].join("\n"), text, "claude")).toBe("uncertain");
-    expect(classifySubmission(before, ["❯ first sent line", "second sent line", "third sent line"].join("\n"), text, "claude")).toBe("not-submitted");
+    const baseline = "❯ Earlier request\n\n⏺ Earlier answer\n\n";
+    const chrome = "\n────\n❯ \n────";
+    const verdict = (turn: string) => classifySubmission(baseline + chrome, baseline + turn + chrome, text, "claude");
+    expect(verdict("❯ first sent line\n  second sent line\n  third sent line")).toBe("submitted");
+    expect(verdict("❯ second sent line\n  third sent line")).toBe("truncated");
+    expect(verdict("❯ first sent line\n  third sent line")).toBe("uncertain");
+    expect(verdict("❯ third sent line\n  second sent line\n  first sent line")).toBe("uncertain");
+    expect(verdict("❯ second sent line")).toBe("uncertain");
   });
 
   test("fails closed when a gated backend lacks whole-text evidence", async () => {
@@ -340,11 +355,11 @@ describe("classifySubmission", () => {
     expect(classifySubmission(before, collapsedTranscript, text, "claude")).toBe("uncertain");
   });
 
-  test("a welcome card and working directory cannot establish a transcript anchor", () => {
+  test("a changed welcome card cannot establish a first-send boundary", () => {
     const banner = ["  >_ OpenAI Codex (v0.179.0)", "     /tmp/sample", ""];
     const chrome = ["› Ask Codex to do anything", "", "  ? for shortcuts"];
     const before = [...banner, ...chrome].join("\n");
-    const after = [...banner, "› Hello", "", "• Working (0s)", "", ...chrome].join("\n");
+    const after = ["  >_ OpenAI Codex (v0.179.0)", "     /tmp/other", "", "› Hello", "", "• Working (0s)", "", ...chrome].join("\n");
     expect(classifySubmission(before, after, "Hello", "codex")).toBe("uncertain");
   });
 

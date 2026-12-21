@@ -1,0 +1,32 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/composer-frames-noeBdn
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Print the numbers 1 to 100, one per line. Finish with COUNTED on a separate line.
+
+  Waiting for startup  · esc cancel
