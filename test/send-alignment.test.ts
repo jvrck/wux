@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { classifySubmission } from "../src/runtime/tmux";
 import { submissionFrames } from "./submission-frames";
 
-const file = (name: string) => readFile(join(import.meta.dir, "fixtures/submission/fix-round-1", name + ".txt"), "utf8");
+const file = (name: string) => readFile(join(import.meta.dir, "fixtures/submission/alignment", name + ".txt"), "utf8");
 // capturePane supplies the final 50 rows of tmux's capture.
 const pane = (raw: string) => raw.replace(/\n+$/, "").split("\n").slice(-50).join("\n") + "\n";
 const ok = "Reply with just OK.";
@@ -209,4 +209,26 @@ test("Codex can verify a mid-token wrap at the captured width", () => {
   const after = base + "› Long/token\n  /end" + codexChrome;
   expect(classifySubmission(base + codexChrome, after, "Long/token/end", "codex", 12)).toBe("submitted");
   expect(classifySubmission(base + codexChrome, after, "Long/token/end", "codex", 80)).toBe("uncertain");
+});
+
+test("an indented user line identical to a context footer needs the footer gap", () => {
+  const base = "› Old turn\n• Answer\n";
+  const after = base + "› Hello\n• Old reply\n› Newest user turn\n  75% context left";
+  expect(classifySubmission(base + codexChrome, after, "Hello", "codex")).toBe("uncertain");
+});
+
+test("every row of a bordered welcome card must be visible (composed from real rows)", async () => {
+  const rows = (await readFile(join(import.meta.dir, "fixtures/composer/codex-atrest-empty.txt"), "utf8")).split("\n");
+  const top = rows.findIndex((r) => r.startsWith("╭"));
+  const bottom = rows.findIndex((r) => r.startsWith("╰"));
+  const card = rows.slice(top, bottom + 1);
+  const composer = (await file("codex-welcome-before")).split("\n");
+  const chrome = composer.slice(composer.findIndex((r) => r.startsWith("› ")));
+  const echo = (await file("codex-welcome-after")).split("\n");
+  const turn = echo.slice(echo.findIndex((r) => r.startsWith("› Reply")));
+  const check = (header: string[]) => classifySubmission([...header, ...chrome].join("\n"),
+    [...header, ...turn].join("\n"), "Reply only with CHECK-01.", "codex");
+  expect(card.length).toBe(7);
+  expect(check(card)).toBe("submitted");
+  for (let i = 0; i < card.length; i++) expect(check(card.filter((_, n) => n !== i))).toBe("uncertain");
 });
