@@ -232,3 +232,31 @@ test("every row of a bordered welcome card must be visible (composed from real r
   expect(check(card)).toBe("submitted");
   for (let i = 0; i < card.length; i++) expect(check(card.filter((_, n) => n !== i))).toBe("uncertain");
 });
+
+test("Claude grow repaints a welcome card below the old composer and replays the stale turn (composed from real rows)", async () => {
+  const rows = (await file("claude-after-resize")).trimEnd().split("\n");
+  const card = (await file("claude-welcome-card")).trimEnd().split("\n");
+  const turn = rows.lastIndexOf("❯ " + ok);
+  const status = rows.findIndex((row, i) => i > turn && row.includes(" · done "));
+  const border = rows.findIndex((row, i) => i > status && row.startsWith("────"));
+  expect(turn).toBeGreaterThan(0);
+  expect(status).toBeGreaterThan(turn);
+  expect(border).toBeGreaterThan(status);
+  const oldScreen = rows.slice(turn);
+  const history = rows.slice(turn, border);
+  const stale = [...rows.slice(turn, status), ...rows.slice(status + 1)];
+  const after = [...oldScreen, ...card, ...history, ...stale];
+  expect(classifySubmission(pane(oldScreen.join("\n")), pane(after.join("\n")), ok, "claude")).toBe("uncertain");
+});
+
+test("Codex repaints a second welcome card above the matching history (composed from real rows)", async () => {
+  const rows = (await file("codex-welcome-after")).trimEnd().split("\n");
+  const turn = rows.findIndex((row) => row.startsWith("› Reply only"));
+  const composer = rows.findIndex((row) => row.startsWith("› Ask Codex"));
+  expect(turn).toBeGreaterThan(0);
+  expect(composer).toBeGreaterThan(turn);
+  const card = rows.slice(0, turn);
+  const oldTurn = rows.slice(turn, composer);
+  const repaint = [...card, ...card, ...oldTurn, ...rows.slice(turn, turn + 2), ...rows.slice(composer)];
+  expect(classifySubmission(pane(rows.join("\n")), pane(repaint.join("\n")), "Reply only with CHECK-01.", "codex")).toBe("uncertain");
+});

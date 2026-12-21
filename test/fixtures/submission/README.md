@@ -20,3 +20,8 @@ The Codex welcome pairs cover an intact card and a disappearing animated card.
 
 The Claude head-only case reuses the short-send capture pair verbatim. Its
 intended literal includes a second line that never appeared in the user turn.
+
+The Claude welcome-card fixture contains all three card rows, captured directly
+with `tmux capture-pane -p -S 0 -E 2` in a private Claude Code 2.1.353 pane.
+The growth test places that card between the old composer and the repainted
+history. The Codex test uses the recorded first-send card twice in one frame.
