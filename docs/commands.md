@@ -127,6 +127,24 @@ wux send smoke --json "printf 'hello from wux\n'"
 `--json` must appear before the literal text and prints
 `{name, submission, retried, bytes}`.
 
+`submission` is `submitted`, `uncertain`, `not-submitted`, or `truncated`.
+`truncated` means the captured transcript retained the tail of a multi-line
+literal but lost its head. It is a warning, not a clean success; wux does not
+resend it because a second paste could duplicate the visible tail.
+For Claude and Codex, wux compares the transcript above the live composer
+before and after the send. It requires a unique alignment of at least two
+non-blank transcript rows. An ambiguous alignment yields `uncertain`. A send
+during a terminal resize or full repaint may report `uncertain` even when it lands.
+For a first send with no prior turn, an unchanged, fully visible welcome
+card can establish the boundary. A single new user turn below the boundary
+must match the whole literal, including paragraph breaks, for `submitted`.
+
+Long sends may report `uncertain` even when the backend received them whole.
+Codex can scroll the shared rows out of view, and a Claude echo can exceed the
+50-row capture. Prefer pointing the worker at a file for long text. A collapsed
+paste that hides the literal also yields `uncertain`. Shell keeps its unconditional
+fast path. Grok and unknown backends keep their legacy best-effort verdict.
+
 ### Readiness gate (claude/codex)
 
 On a busy Ink TUI a blind Enter is dropped and the typed text **strands** in the

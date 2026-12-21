@@ -13,6 +13,11 @@ intentionally not reproduced here.
 ### Fixed
 
 - The test suite now reports a skip with a reason when a test requires tmux and the executable is missing.
+- Claude and Codex send verification checks a single complete user turn below
+  a uniquely aligned transcript boundary. Ambiguous alignment and collapsed
+  echoes without whole-text evidence yield `uncertain`.
+- A new turn containing only a matching suffix of a multi-line paste can
+  report `truncated`. Wux does not resend that paste.
 
 ## 2026.12.14
 
