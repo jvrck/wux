@@ -132,13 +132,17 @@ wux send smoke --json "printf 'hello from wux\n'"
 literal but lost its head. It is a warning, not a clean success; wux does not
 resend it because a second paste could duplicate the visible tail.
 For Claude and Codex, wux compares the transcript above the live composer
-before and after the send. It requires at least two matching non-blank
-transcript rows to establish where new output begins. A single new user turn
-must contain the complete literal in order for `submitted`. A collapsed
-TUI paste placeholder, stale transcript text, or any changed frame without new
-whole-text evidence is `uncertain`; callers should prefer pointing a worker at a
-file for long text. Shell keeps its unconditional fast path and
-unknown backends retain their legacy best-effort changed-frame verdict.
+before and after the send. It requires a unique alignment of at least two
+non-blank transcript rows. An ambiguous alignment yields `uncertain`.
+For a first send with no prior turn, an unchanged, fully visible welcome
+card can establish the boundary. A single new user turn below the boundary
+must match the whole literal, including paragraph breaks, for `submitted`.
+
+Long sends may report `uncertain` even when the backend received them whole.
+Codex can scroll the shared rows out of view, and a Claude echo can exceed the
+50-row capture. Prefer pointing the worker at a file for long text. A collapsed
+paste that hides the literal also yields `uncertain`. Shell keeps its unconditional
+fast path. Grok and unknown backends keep their legacy best-effort verdict.
 
 ### Readiness gate (claude/codex)
 

@@ -17,3 +17,8 @@ The fix-round-1 directory contains raw private-pane captures from Claude Code
 and repeated short prompts. The Claude resize went from 32 rows to 25 and
 back to 32. Two tests explicitly compose a missing reply and a clear with a
 partial repaint from those recorded rows. The files remain byte-for-byte captures.
+
+The Codex welcome captures show a first turn below an intact card and a first
+turn after the animated card disappears. The intact-card pair came from the
+round-one live tally. The paragraph and repeated-turn captures came from
+fresh sessions during the fix round.

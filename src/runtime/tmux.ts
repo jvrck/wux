@@ -621,36 +621,69 @@ export function classifySubmission(before: string, after: string, text: string, 
   const previous = transcriptArea(beforeClean, backend);
   const current = transcriptArea(afterClean, backend);
   if (!previous || !current) return "uncertain";
-  const added = newTranscriptLines(previous, current);
+  // A freshly opened composer has no transcript yet. Its complete welcome
+  // card can establish a boundary only while the same card remains visible.
+  let added: string[];
+  if (previous.card !== undefined && previous.rows.length === 0) {
+    if (previous.card !== current.card) return "uncertain";
+    added = current.rows;
+  } else {
+    added = newTranscriptLines(previous.rows, current.rows);
+  }
   const marker = backend === "claude" ? "❯" : "›";
   let entry: string[] | undefined;
-  for (let i = 0; i < added.length; i++) {
-    if (!added[i].startsWith(marker + " ")) continue;
-    if (entry) return "uncertain"; // More than one new user turn cannot identify this send.
-    entry = [added[i].slice(marker.length).trim()];
-    while (/^\s+\S/.test(added[i + 1] ?? "")) entry.push(added[++i].trim());
-  }
-  if (!entry) return "uncertain";
-  // Rejoin wrapped display rows within each literal line. Distinct input lines
-  // must still appear in order, and the entire user entry must match.
-  let line = 0;
-  let wrapped = "";
-  for (const row of entry) {
-    wrapped = wrapped ? wrapped + " " + row : row;
-    if (wrapped === needles[line]) {
-      line++;
-      wrapped = "";
+  let blanks = 0;
+  let collecting = false;
+  for (const row of added) {
+    if (row.startsWith(marker + " ")) {
+      if (entry) return "uncertain"; // More than one new user turn cannot identify this send.
+      entry = [row.slice(marker.length).trim()];
+      collecting = true;
+    } else if (entry && collecting) {
+      if (!row.trim()) blanks++;
+      else if (/^\s+\S/.test(row)) {
+        entry.push(...Array<string>(blanks).fill(""), row.trim());
+        blanks = 0;
+      } else collecting = false;
     }
   }
-  if (line === needles.length && !wrapped) return "submitted";
-  const echo = entry.join(" ");
-  const tail = needles[needles.length - 1];
-  if (needles.length > 1 && echo.length >= MIN_COMPOSER_SIGNATURE &&
-      needles.join(" ").endsWith(echo) && echo.endsWith(tail) && !echo.includes(needles[0])) return "truncated";
+  if (!entry) return "uncertain";
+  const literal = text.trim().split("\n").map((row) => row.trim());
+  if (matchesTurn(entry, literal)) return "submitted";
+  // A surviving suffix must begin on a literal line boundary. The head can
+  // occur inside a later line without that later line being the head.
+  if (entry.join("").length < MIN_COMPOSER_SIGNATURE) return "uncertain";
+  const suffixStart = Math.max(literal.lastIndexOf(literal[0]) + 1, literal.length - entry.length);
+  const suffix = literal.slice(suffixStart);
+  if (suffix.some((_, index) => matchesTurn(entry, suffix.slice(index)))) return "truncated";
   return "uncertain";
 }
 
-function transcriptArea(frame: string, backend: "claude" | "codex"): string[] | undefined {
+// Terminal wraps may fall at a space or inside a token. Consume each row
+// against one literal line, including paragraph breaks, before advancing.
+function matchesTurn(entry: string[], literal: string[]): boolean {
+  let line = 0;
+  let offset = 0;
+  for (const row of entry) {
+    const wanted = literal[line];
+    if (wanted === undefined || (!row && wanted !== "")) return false;
+    if (offset && wanted[offset] === " ") offset++;
+    if (!wanted.startsWith(row, offset)) return false;
+    offset += row.length;
+    if (offset === wanted.length) {
+      line++;
+      offset = 0;
+    }
+  }
+  return line === literal.length && offset === 0;
+}
+
+interface TranscriptArea {
+  rows: string[];
+  card?: string;
+}
+
+function transcriptArea(frame: string, backend: "claude" | "codex"): TranscriptArea | undefined {
   const lines = frame.split("\n");
   const marker = backend === "claude" ? /^❯(?:\s|$)/ : /^›(?:\s|$)/;
   let composer = lines.length - 1;
@@ -669,20 +702,27 @@ function transcriptArea(frame: string, backend: "claude" | "codex"): string[] | 
   // The welcome card and its directory can survive the first send unchanged.
   // When visible, transcript evidence starts at the first actual user turn.
   const banner = transcript.findIndex((line) => /^\s*(?:[▐▛█▌]+.*Claude Code v|(?:│\s*)?>_ OpenAI Codex)/u.test(line));
-  if (banner < 0) return transcript;
+  if (banner < 0) return { rows: transcript };
   const firstTurn = transcript.findIndex((line, i) => i > banner && marker.test(line));
-  return firstTurn < 0 ? [] : transcript.slice(firstTurn);
+  const cardEnd = firstTurn < 0 ? transcript.length : firstTurn;
+  const rows = transcript.slice(cardEnd);
+  if (transcript.slice(0, banner).some((row) => row.trim())) return { rows };
+  return { rows, card: transcript.slice(0, cardEnd).join("\n").replace(/\n+$/, "") };
 }
 
 function newTranscriptLines(before: string[], after: string[]): string[] {
   // Use stable rows for alignment only. Keep the original rows for checking
   // the user turn so whitespace or an assistant reply cannot stitch entries.
-  const stableRows = (lines: string[]) => lines.flatMap((line, index) => {
-    const text = line.trimEnd();
-    if (!/[\p{L}\p{N}]/u.test(text)) return [];
-    if (/^(?:[^❯›\s\p{L}\p{N}] .*…|[•◦] Working \(|\s*(?:└|⎿)\s*Tip:)/u.test(text)) return [];
-    return [{ text, index }];
-  });
+  const stableRows = (lines: string[]) => {
+    let inTip = false;
+    return lines.flatMap((line, index) => {
+      const text = line.trimEnd();
+      inTip = /^\s*(?:└|⎿)\s*Tip:/.test(text) || (inTip && /^\s+\S/.test(text));
+      if (inTip || /^(?:[^❯›\s\p{L}\p{N}] .*…|[•◦] Working \()/u.test(text)) return [];
+      if (!/^[❯›] /.test(text) && !/[\p{L}\p{N}]/u.test(text)) return [];
+      return [{ text, index }];
+    });
+  };
   const old = stableRows(before);
   const now = stableRows(after);
   // A repaint may leave an older copy of the trailing rows on screen. Only

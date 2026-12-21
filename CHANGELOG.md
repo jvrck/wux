@@ -13,14 +13,11 @@ intentionally not reproduced here.
 ### Fixed
 
 - The test suite now reports a skip with a reason when a test requires tmux and the executable is missing.
-- Fixed interactive send verification so a stale transcript head cannot combine
-  with a newly captured tail and be reported as submitted.
-- Report a head-truncated multi-line interactive paste as `truncated` rather
-  than `submitted`; wux does not resend the visible tail.
-- Make Claude/Codex collapsed-paste placeholders and other changed frames
-  without whole-text evidence report `uncertain`, not `submitted`.
-- Require Claude/Codex transcript evidence to be newly present after the send,
-  so an identical historical prompt cannot be mistaken for a new submission.
+- Claude and Codex send verification checks a single complete user turn below
+  a uniquely aligned transcript boundary. Ambiguous alignment and collapsed
+  echoes without whole-text evidence yield `uncertain`.
+- A new turn containing only a matching suffix of a multi-line paste can
+  report `truncated`. Wux does not resend that paste.
 
 ## 2026.12.14
 
