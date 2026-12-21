@@ -685,20 +685,24 @@ function newTranscriptLines(before: string[], after: string[]): string[] {
   });
   const old = stableRows(before);
   const now = stableRows(after);
-  // The viewport may scroll under a pinned header. Match the newest stable
-  // rows of the old view, requiring at least two. Prefer the longer match;
-  // if it is ambiguous, the later boundary cannot count the duplicate as new.
+  // A repaint may leave an older copy of the trailing rows on screen. Only
+  // a unique block ending at the final copy of the last baseline row can align it.
   let longest = 1;
-  let boundary = after.length;
+  let boundary = -1;
   for (let end = 1; end < now.length; end++) {
     let count = 0;
     while (count < old.length && count <= end && old[old.length - 1 - count].text === now[end - count].text) count++;
     if (count >= 2 && count >= longest) {
       longest = count;
-      boundary = now[end].index + 1;
+      boundary = end;
     }
   }
-  return after.slice(boundary);
+  if (boundary < 0 || now.slice(boundary + 1).some((row) => row.text === now[boundary].text)) return [];
+  const block = old.slice(-longest);
+  const occurrences = (rows: typeof old) => rows.filter((_, start) =>
+    block.every((row, offset) => row.text === rows[start + offset]?.text)).length;
+  if (occurrences(old) !== 1 || occurrences(now) !== 1) return [];
+  return after.slice(now[boundary].index + 1);
 }
 
 // Readiness verdict for the pre-submit gate. Distinct from classifySubmission
