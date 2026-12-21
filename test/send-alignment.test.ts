@@ -114,7 +114,7 @@ for (const viewport of ["clear", "grow"] as const) {
 }
 
 const claudeChrome = "\n" + "─".repeat(24) + "\n❯ \n" + "─".repeat(24);
-const codexChrome = "\n› Ask Codex to do anything\n\n  ? for shortcuts";
+const codexChrome = "\n\n› Ask Codex to do anything\n\n  ? for shortcuts";
 const history = "❯ Previous request\n⏺ Previous answer\n";
 
 test("a duplicated baseline block cannot identify the later turn", () => {
