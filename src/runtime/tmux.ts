@@ -631,6 +631,9 @@ export function classifySubmission(before: string, after: string, text: string, 
     added = newTranscriptLines(previous.rows, current.rows);
   }
   const marker = backend === "claude" ? "❯" : "›";
+  if (added.some((row, i) => backend === "claude"
+    ? /^❯(?:\s|$)/.test(row) && /^─{4,}\s*$/.test(added[i - 1] ?? "")
+    : /^›(?:\s|$)/.test(row) && /^  .*?(?: · |for shortcuts|context left)/i.test(added.slice(i + 1).find((line) => line.trim()) ?? ""))) return "uncertain";
   let entry: string[] | undefined;
   let blanks = 0;
   let collecting = false;
