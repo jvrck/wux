@@ -620,7 +620,7 @@ export function classifySubmission(before: string, after: string, text: string, 
   }
   const previous = transcriptArea(beforeClean, backend);
   const current = transcriptArea(afterClean, backend);
-  if (!previous || !current) return "uncertain";
+  if (!previous || !current || current.cardCount > previous.cardCount) return "uncertain";
   // A freshly opened composer has no transcript yet. Its complete welcome
   // card can establish a boundary only while the same card remains visible.
   let added: string[];
@@ -695,6 +695,7 @@ function matchesTurn(entry: string[], literal: string[], width?: number): boolea
 interface TranscriptArea {
   rows: string[];
   card?: string;
+  cardCount: number;
   width?: number;
 }
 
@@ -734,23 +735,29 @@ function transcriptArea(frame: string, backend: "claude" | "codex"): TranscriptA
     width = lines[composer].trimEnd().length;
   }
   const transcript = lines.slice(0, composer);
-  const banner = transcript.findIndex((row) => welcomeBanner(row, backend));
+  // Count banners before cutting the transcript. A repaint can insert a card
+  // below an old composer and hide that composer from the alignment check.
+  const banners = transcript.flatMap((row, i) => welcomeBanner(row, backend) ? [i] : []);
+  return { width, cardCount: banners.length, ...splitWelcomeCard(transcript, banners[0] ?? -1, backend, marker) };
+}
+
+function splitWelcomeCard(transcript: string[], banner: number, backend: "claude" | "codex", marker: RegExp): Pick<TranscriptArea, "rows" | "card"> {
   if (banner < 0 && transcript.some((row) => /^│\s*(?:model|directory|permissions):|^▝▜█|^\s*▝▝\s+▝▝/.test(row))) {
     const turn = transcript.findIndex((row) => marker.test(row));
-    return { rows: turn < 0 ? [] : transcript.slice(turn), width };
+    return { rows: turn < 0 ? [] : transcript.slice(turn) };
   }
-  if (banner < 0) return { rows: transcript, width };
+  if (banner < 0) return { rows: transcript };
   const turn = transcript.findIndex((row, i) => i > banner && marker.test(row));
   // Even a damaged card must not contribute stable transcript rows.
   const rows = turn < 0 ? [] : transcript.slice(turn);
   const boxed = transcript[banner].startsWith("│");
   const start = boxed ? banner - 1 : banner;
-  if (start < 0 || (boxed && !/^╭─+╮$/.test(transcript[start]))) return { rows, width };
-  if (lines.slice(0, start).some((row) => row.trim())) return { rows, width };
+  if (start < 0 || (boxed && !/^╭─+╮$/.test(transcript[start]))) return { rows };
+  if (transcript.slice(0, start).some((row) => row.trim())) return { rows };
   let end = banner + 2;
   if (backend === "claude") {
     if (!/^▝▜[█▌▀]+\s+\S/.test(transcript[banner + 1] ?? "")
-      || !/^\s*▝▝\s+▝▝\s+\S/.test(transcript[banner + 2] ?? "")) return { rows, width };
+      || !/^\s*▝▝\s+▝▝\s+\S/.test(transcript[banner + 2] ?? "")) return { rows };
     end++;
   } else if (boxed) {
     const bottom = transcript.findIndex((row, i) => i > banner && /^╰─+╯$/.test(row));
@@ -759,13 +766,13 @@ function transcriptArea(frame: string, backend: "claude" | "codex"): TranscriptA
       && Bun.stringWidth(row) === transcript[start].length)
       || !/^│ +│$/.test(body[1]) || !/^│\s*model:\s*\S.*│$/.test(body[2])
       || !/^│\s*directory:\s*\S.*│$/.test(body[3]) || !/^│\s*permissions:\s*\S.*│$/.test(body[4])
-      || transcript[bottom].length !== transcript[start].length) return { rows, width };
+      || transcript[bottom].length !== transcript[start].length) return { rows };
     end = bottom + 1;
-  } else if (!/^ {5}(?:[~/]|[A-Za-z]:[\\/])\S*/.test(transcript[banner + 1] ?? "")) return { rows, width };
+  } else if (!/^ {5}(?:[~/]|[A-Za-z]:[\\/])\S*/.test(transcript[banner + 1] ?? "")) return { rows };
   const cardEnd = turn < 0 ? transcript.length : turn;
   const preamble = transcript.slice(end, cardEnd).filter((row) => row.trim());
-  if (preamble.length && !(backend === "codex" && preamble.length === 1 && /^  Local +\^x b cycle$/.test(preamble[0]))) return { rows, width };
-  return { rows, width, card: transcript.slice(start, cardEnd).join("\n").trimEnd() };
+  if (preamble.length && !(backend === "codex" && preamble.length === 1 && /^  Local +\^x b cycle$/.test(preamble[0]))) return { rows };
+  return { rows, card: transcript.slice(start, cardEnd).join("\n").trimEnd() };
 }
 
 function newTranscriptLines(before: string[], after: string[]): string[] {

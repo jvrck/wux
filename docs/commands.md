@@ -133,7 +133,8 @@ literal but lost its head. It is a warning, not a clean success; wux does not
 resend it because a second paste could duplicate the visible tail.
 For Claude and Codex, wux compares the transcript above the live composer
 before and after the send. It requires a unique alignment of at least two
-non-blank transcript rows. An ambiguous alignment yields `uncertain`.
+non-blank transcript rows. An ambiguous alignment yields `uncertain`. A send
+during a terminal resize or full repaint may report `uncertain` even when it lands.
 For a first send with no prior turn, an unchanged, fully visible welcome
 card can establish the boundary. A single new user turn below the boundary
 must match the whole literal, including paragraph breaks, for `submitted`.
