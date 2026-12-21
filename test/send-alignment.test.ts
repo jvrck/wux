@@ -97,3 +97,17 @@ test("first Codex send after the animated welcome card changes", async () => {
   expect(classifySubmission(before, after,
     "Print the numbers 1 to 100, one per line. Finish with COUNTED on a separate line.", "codex")).toBe("uncertain");
 });
+
+for (const viewport of ["clear", "grow"] as const) {
+  test(`Claude ${viewport} repaints the stale turn without its last status (composed from real rows)`, async () => {
+    const rows = (await file("claude-before-resize")).trimEnd().split("\n");
+    const turn = rows.lastIndexOf("❯ " + ok);
+    const status = rows.findIndex((row, i) => i > turn && row.includes(" · done "));
+    expect(status).toBeGreaterThan(turn);
+    const before = viewport === "grow" ? rows.slice(turn) : rows;
+    // A clear preserves the old composer in history. On growth the older
+    // rows above that screen also become visible.
+    const repaint = [...rows.slice(turn, status), ...rows.slice(status + 1)];
+    expect(classifySubmission(pane(before.join("\n")), pane([...rows, ...repaint].join("\n")), ok, "claude")).toBe("uncertain");
+  });
+}
