@@ -51,7 +51,12 @@ for (const backend of ["claude", "codex"] as const) {
     const old = history + marker + " !!!" + chrome;
     expect(classifySubmission(old, old + "\n  footer changed", "!!!", backend)).toBe("uncertain");
   });
-  for (const [literal, verdict] of [["A copper bell.\n\nReply with just CHIME.", "submitted"], ["A copper bell.", "uncertain"], ["A copper bell.\nReply with just CHIME.", "uncertain"]]) {
+  const paragraphs = [
+    ["A copper bell.\n\nReply with just CHIME.", "submitted"],
+    ["A copper bell.", "uncertain"],
+    ["A copper bell.\nReply with just CHIME.", "uncertain"],
+  ] as const;
+  for (const [literal, verdict] of paragraphs) {
     test(`${backend}: a captured multi-paragraph turn compared with ${JSON.stringify(literal)}`, async () => {
       const before = pane(await file(backend + "-paragraph-before"));
       const after = pane(await file(backend + "-paragraph-after"));
