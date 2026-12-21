@@ -11,3 +11,9 @@ These are verbatim `tmux capture-pane -p -S -50` captures from Claude Code 2.1.3
 - **codex/stale-repaint** starts in a 13-row pane with an identical earlier prompt in history. Only the last two lines of the repeat reach the composer. Expanding the pane to 30 rows exposes the older complete prompt. The second draft was never submitted.
 
 The panes used a neutral scratch directory. Claude used a constant status line. No capture was edited.
+
+The fix-round-1 directory contains raw private-pane captures from Claude Code
+2.1.353 and Codex CLI 0.179.0. Both received the same two-paragraph prompt
+and repeated short prompts. The Claude resize went from 32 rows to 25 and
+back to 32. Two tests explicitly compose a missing reply and a clear with a
+partial repaint from those recorded rows. The files remain byte-for-byte captures.
