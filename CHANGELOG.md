@@ -10,6 +10,10 @@ intentionally not reproduced here.
 
 ## Unreleased
 
+## 2026.12.28
+
+No breaking changes.
+
 ### Fixed
 
 - The test suite now reports a skip with a reason when a test requires tmux and the executable is missing.
