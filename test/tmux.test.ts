@@ -41,6 +41,7 @@ test("stored-socket liveness distinguishes absence from indeterminate unavailabi
   expect((await probe("can't find session: wux_bound")).state).toBe("absent");
   expect((await probe("no server running on /tmp/wux.socket")).state).toBe("absent");
   expect((await probe("error connecting to /tmp/wux.socket (Permission denied)")).state).toBe("unavailable");
+  expect((await probe("error connecting to /tmp/no current target (Permission denied)")).state).toBe("unavailable");
 });
 
 test("socket qualification applies only to tmux while the ps probe stays separate", async () => {

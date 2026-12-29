@@ -8,12 +8,14 @@ import { createRunMeta, saveRun, type RunBackend } from "../runtime/runs";
 import { runDir, runsRoot } from "../runtime/state";
 import {
   ambientTmuxConnection,
+  connectionForMeta,
   createSession,
   discoverSocketPath,
   hasSession,
   killSession,
   paneDeadStatus,
   probeSession,
+  restoreRemainOnExit,
   setRemainOnExit,
   socketTmuxConnection,
   unavailableTmuxMessage,
@@ -42,8 +44,9 @@ export interface RunResult {
 // A one-shot observation, not a watcher: it catches the trust-dialog exit
 // immediately after the backend starts without changing later run lifecycle.
 const CLAUDE_STARTUP_CHECK_MS = 500;
+// Measured from gate release. A slow gate can start the backend after this check.
+const LAUNCH_CHECK_MS = 25;
 const STARTUP_PANE_TAIL_LINES = 20;
-const STARTUP_GATE_TIMEOUT = "wux: startup gate timed out waiting for readiness file";
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 const CONTROL_EXCEPT_NEWLINE_RE = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g;
 
@@ -75,6 +78,9 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
   let sessionCreated = false;
   let startupExitReported = false;
   let startupObservationUnavailable = false;
+  let launchFailureReported = false;
+  let launchExitFinalized = false;
+  let discoveredTmuxSocketPath: string | undefined;
   try {
     const paneLog = join(dir, "pane.log");
     const startupGatePath = join(dir, "startup-ready");
@@ -86,20 +92,27 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
       cwd: meta.cwd,
       command,
       logPath: paneLog,
-      ...(observeClaudeStartup ? { startupGatePath } : {}),
+      // Hold every backend until per-session options and logging are ready.
+      // This makes a short-lived pane observable without changing any global
+      // tmux setting or creating a watcher.
+      startupGatePath,
       env: tmuxEnv,
       connection,
+      onSessionCreated: (socketPath) => {
+        discoveredTmuxSocketPath = socketPath;
+        sessionCreated = true;
+      },
     });
-    sessionCreated = true;
     const tmuxSocketPath = await discoverSocketPath(meta.tmuxSession, connection);
+    discoveredTmuxSocketPath = tmuxSocketPath;
     await saveRun({ ...meta, tmuxSocketPath });
+    const startupConnection = socketTmuxConnection(tmuxSocketPath, { executable: connection.executable, env: tmuxEnv });
+    await writeFile(startupGatePath, "ready\n", "utf8");
     if (observeClaudeStartup) {
       // Startup observation must follow the exact server that created this run.
       // An ambient connection maps a transport failure to "absent", which would
       // falsely claim a live backend exited; a socket-bound probe preserves the
       // authoritative unavailable state instead.
-      const startupConnection = socketTmuxConnection(tmuxSocketPath, { executable: connection.executable, env: tmuxEnv });
-      await writeFile(startupGatePath, "ready\n", "utf8");
       await delay(CLAUDE_STARTUP_CHECK_MS);
       const reportUnavailable = (detail: string | undefined): never => {
         startupObservationUnavailable = true;
@@ -123,7 +136,7 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
       };
       const reportStartupExit = async (exitStatus: string): Promise<never> => {
         const paneTail = await paneLogTail(paneLog, STARTUP_PANE_TAIL_LINES);
-        if ((await exists(`${startupGatePath}.timed-out`)) || paneTail.includes(STARTUP_GATE_TIMEOUT)) {
+        if (await exists(`${startupGatePath}.timed-out`)) {
           throw new WuxError("startup gate timed out before claude launch; retry the run");
         }
         const probe = await probeSession(meta.tmuxSession, startupConnection);
@@ -160,25 +173,145 @@ export async function runCommand(options: RunOptions): Promise<RunResult> {
       // so an inert retained pane cannot be returned as a live worker.
       const exitAfterToggle = await startupState();
       if (exitAfterToggle !== undefined) await reportStartupExit(exitAfterToggle);
-    }
-    await appendEvent(meta.name, { type: "create", backend: meta.backend, owner: meta.owner });
-  } catch (error) {
-    if (startupExitReported || startupObservationUnavailable) throw error;
-    const rollbackErrors: unknown[] = [];
-    if (sessionCreated) {
-      try {
-        await killSession(meta.tmuxSession, connection);
-      } catch (rollbackFailure) {
-        rollbackErrors.push(rollbackFailure);
+    } else {
+      await delay(LAUNCH_CHECK_MS);
+      if (!await observeLaunchExit()) {
+        try {
+          await restoreRemainOnExit(meta.tmuxSession, startupConnection);
+        } catch (error) {
+          if ((await probeSession(meta.tmuxSession, startupConnection)).state !== "absent") throw error;
+        }
+        // Restoring inheritance leaves an already retained dead pane in place.
+        await observeLaunchExit();
       }
+    }
+    if (!launchExitFinalized) {
+      await appendEvent(meta.name, { type: "create", backend: meta.backend, owner: meta.owner });
+    }
+
+    async function observeLaunchExit(): Promise<boolean> {
+      const pane = await paneDeadStatus(meta.tmuxSession, startupConnection);
+      if (pane.state === "dead") {
+        if (pane.exitStatus !== "0") await reportLaunchFailure(pane.exitStatus);
+        await reportLaunchSuccess(pane.exitStatus);
+        return true;
+      }
+      if (pane.state === "unavailable") {
+        const probe = await probeSession(meta.tmuxSession, startupConnection);
+        if (probe.state !== "absent") throw new WuxError(unavailableTmuxMessage(startupConnection, probe.detail ?? pane.detail));
+      }
+      return false;
+    }
+
+    async function reportLaunchSuccess(exitStatus: string): Promise<void> {
+      const paneTail = await paneLogTail(paneLog, STARTUP_PANE_TAIL_LINES);
+      const probe = await probeSession(meta.tmuxSession, startupConnection);
+      if (probe.state === "unavailable") {
+        throw new WuxError(unavailableTmuxMessage(startupConnection, probe.detail));
+      }
+      if (probe.state === "live") {
+        try {
+          await killSession(meta.tmuxSession, startupConnection);
+        } catch (error) {
+          const afterKill = await probeSession(meta.tmuxSession, startupConnection);
+          if (afterKill.state === "live") throw error;
+          if (afterKill.state === "unavailable") {
+            throw new WuxError(unavailableTmuxMessage(startupConnection, afterKill.detail));
+          }
+        }
+      }
+      const stoppedAt = new Date().toISOString();
+      await saveRun({ ...meta, tmuxSocketPath, status: "stopped", stoppedAt, updatedAt: stoppedAt });
+      await appendEvent(meta.name, {
+        type: "create",
+        backend: meta.backend,
+        owner: meta.owner,
+        result: "exited-during-launch",
+        exitStatus,
+        paneTail,
+      });
+      launchExitFinalized = true;
+    }
+
+    async function reportLaunchFailure(exitStatus: string): Promise<never> {
+      // From here on the pane exit is the primary failure, even if retention or cleanup fails.
+      launchFailureReported = true;
+      const notes: string[] = [];
+      const paneTail = await paneLogTail(paneLog, STARTUP_PANE_TAIL_LINES).catch(noteFailure(notes, "read pane log")) ?? "";
+      const timedOut = await exists(`${startupGatePath}.timed-out`).catch(noteFailure(notes, "read timeout marker"));
+      const headline = timedOut ? "startup gate timed out before backend launch" : "pane exited";
+      const primary = `${headline} (status ${exitStatus}): ${paneTail || "(no pane output captured)"}`;
+      await saveRun({ ...meta, tmuxSocketPath, status: "failed", updatedAt: new Date().toISOString() })
+        .catch(noteFailure(notes, "save failed metadata"));
+      await appendEvent(meta.name, {
+        type: "launch-error", backend: meta.backend, owner: meta.owner, exitStatus, paneTail,
+        cause: timedOut ? "startup-gate-timeout" : "pane-exit",
+      }).catch(noteFailure(notes, "append launch-error"));
+
+      try {
+        await killSession(meta.tmuxSession, startupConnection);
+      } catch (cleanupError) {
+        const after = await probeSession(meta.tmuxSession, startupConnection).catch(noteFailure(notes, "check cleanup"));
+        if (after?.state === "live") notes.push(`session is still live: ${errorMessage(cleanupError)}`);
+        else if (after?.state !== "absent") notes.push(`cleanup unconfirmed: ${errorMessage(cleanupError)}`);
+      }
+      throw new WuxError([primary, ...notes].join("; "));
+    }
+  } catch (error) {
+    if (startupExitReported || startupObservationUnavailable || launchFailureReported) throw error;
+    if (sessionCreated) {
+      // new-session succeeded, so retain launch evidence even if a later setup
+      // operation failed before the creating socket could be persisted.
+      const notes: string[] = [];
+      const retainedSocket = discoveredTmuxSocketPath
+        ? { tmuxSocketPath: discoveredTmuxSocketPath }
+        : { tmuxSocketUnknown: true as const };
+      const retainedConnection = connectionForMeta(retainedSocket, { executable: connection.executable, env: tmuxEnv });
+      const pane = await paneDeadStatus(meta.tmuxSession, retainedConnection).catch(noteFailure(notes, "read pane status"));
+      const exitStatus = pane?.state === "dead" ? pane.exitStatus : "unknown";
+      const paneTail = await paneLogTail(join(dir, "pane.log"), STARTUP_PANE_TAIL_LINES).catch(noteFailure(notes, "read pane log")) ?? "";
+      const timedOut = await exists(join(dir, "startup-ready.timed-out")).catch(noteFailure(notes, "read timeout marker"));
+      const paneExitFailure = pane?.state === "dead" && exitStatus !== "0";
+      const saveRetained = (status: "failed" | "running") => saveRun({
+        ...meta,
+        ...retainedSocket,
+        status,
+        updatedAt: new Date().toISOString(),
+      }).catch(noteFailure(notes, "save retained metadata"));
+      if (pane?.state !== "live") await saveRetained("failed");
+      await appendEvent(meta.name, {
+        type: "launch-error", backend: meta.backend, owner: meta.owner, exitStatus, paneTail,
+        cause: timedOut ? "startup-gate-timeout" : paneExitFailure ? "pane-exit" : "setup-error",
+        setupError: errorMessage(error),
+      }).catch(noteFailure(notes, "append launch-error"));
+
+      let probe = await probeSession(meta.tmuxSession, retainedConnection).catch(noteFailure(notes, "check session"));
+      let gone = probe?.state === "absent";
+      if (probe?.state === "unavailable") notes.push(unavailableTmuxMessage(retainedConnection, probe.detail));
+      if (probe?.state === "live") {
+        try {
+          await killSession(meta.tmuxSession, retainedConnection);
+          gone = true;
+        } catch (cleanupError) {
+          probe = await probeSession(meta.tmuxSession, retainedConnection).catch(noteFailure(notes, "check cleanup"));
+          gone = probe?.state === "absent";
+          if (!gone) notes.push(`${probe?.state === "live" ? "session is still live" : "cleanup unconfirmed"}: ${errorMessage(cleanupError)}`);
+        }
+      }
+      if (pane?.state === "live") await saveRetained(gone ? "failed" : "running");
+
+      const causes: string[] = [];
+      if (paneExitFailure) causes.push(`pane exited (status ${exitStatus}): ${paneTail || "(no pane output captured)"}`);
+      if (timedOut) causes.push(`startup gate timed out before backend launch (status ${exitStatus})`);
+      if (causes.length === 0 && notes.length === 0 && exitStatus !== "0") throw error;
+      causes.push(causes.length ? `setup error: ${errorMessage(error)}` : errorMessage(error));
+      if (exitStatus === "0") causes.push("pane exited (status 0)");
+      throw new WuxError([...causes, ...notes].join("; "));
     }
     try {
       await rm(dir, { recursive: true, force: true });
     } catch (rollbackFailure) {
-      rollbackErrors.push(rollbackFailure);
-    }
-    if (rollbackErrors.length > 0) {
-      throw new WuxError(`${errorMessage(error)}; rollback failed: ${rollbackErrors.map(errorMessage).join("; ")}`);
+      throw new WuxError(`${errorMessage(error)}; rollback failed: ${errorMessage(rollbackFailure)}`);
     }
     throw error;
   }
@@ -227,6 +360,13 @@ function delay(ms: number): Promise<void> {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function noteFailure(notes: string[], operation: string): (error: unknown) => undefined {
+  return (error) => {
+    notes.push(`${operation}: ${errorMessage(error)}`);
+    return undefined;
+  };
 }
 
 async function touch(path: string): Promise<void> {

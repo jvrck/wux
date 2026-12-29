@@ -1,4 +1,5 @@
 import { mkdir, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { WuxError } from "./errors";
 import { withLock } from "./lock";
@@ -10,6 +11,7 @@ export type TmuxRunner = (args: string[]) => Promise<ProcessResult>;
 export interface TmuxConnection {
   executable: string;
   socketPath?: string;
+  socketUnknown?: true;
   env?: NodeJS.ProcessEnv;
   runner: TmuxRunner;
 }
@@ -22,6 +24,7 @@ export interface TmuxConnectionOptions {
 
 interface SocketMetadata {
   tmuxSocketPath?: unknown;
+  tmuxSocketUnknown?: true;
 }
 
 export type TmuxSessionState = "live" | "absent" | "unavailable";
@@ -43,6 +46,7 @@ export function socketTmuxConnection(socketPath: string, options: TmuxConnection
 }
 
 export function connectionForMeta(meta: SocketMetadata, options: TmuxConnectionOptions = {}): TmuxConnection {
+  if (meta.tmuxSocketUnknown) return { ...ambientTmuxConnection(options), socketUnknown: true };
   if (!Object.hasOwn(meta, "tmuxSocketPath")) return ambientTmuxConnection(options);
   if (typeof meta.tmuxSocketPath !== "string") {
     throw new WuxError("invalid tmuxSocketPath in run metadata: expected an absolute socket path");
@@ -51,6 +55,7 @@ export function connectionForMeta(meta: SocketMetadata, options: TmuxConnectionO
 }
 
 export function tmuxArgv(connection: TmuxConnection, subcommand: string[]): string[] {
+  if (connection.socketUnknown) throw new WuxError("creating tmux socket is unknown");
   return [
     connection.executable,
     ...(connection.socketPath !== undefined ? ["-S", connection.socketPath] : []),
@@ -112,6 +117,7 @@ export async function requireTmux(connection: TmuxConnection = ambientTmuxConnec
 }
 
 export async function probeSession(session: string, connection: TmuxConnection = ambientTmuxConnection()): Promise<TmuxSessionProbe> {
+  if (connection.socketUnknown) return { state: "unavailable", detail: "creating tmux socket is unknown" };
   const result = await runTmux(connection, ["has-session", "-t", exactTarget(session)]);
   if (result.code === 0) return { state: "live" };
   const detail = (result.stderr || result.stdout).trim();
@@ -123,6 +129,8 @@ export async function probeSession(session: string, connection: TmuxConnection =
 }
 
 export function isDefinitivelyAbsentTmuxDetail(detail: string): boolean {
+  // A reachable server kept alive with exit-empty off replies this way when it has no sessions.
+  if (detail === "no current target") return true;
   return /can't find session|no server running on|no such file or directory|connection refused/i.test(detail);
 }
 
@@ -146,15 +154,19 @@ export type PaneDeadProbe =
 // query is distinct from a live pane: callers must not convert transport loss
 // into a clean startup or a fabricated backend exit.
 export async function paneDeadStatus(session: string, connection: TmuxConnection = ambientTmuxConnection()): Promise<PaneDeadProbe> {
-  const result = await runTmux(connection, ["display-message", "-p", "-t", exactPaneTarget(session), "-F", "#{pane_dead}:#{pane_dead_status}"]);
+  const result = await runTmux(connection, ["display-message", "-p", "-t", exactPaneTarget(session), "-F", "#{pane_dead}:#{pane_dead_status}:#{pane_dead_signal}"]);
   if (result.code !== 0) {
     const detail = (result.stderr || result.stdout).trim();
     return { state: "unavailable", ...(detail.length > 0 ? { detail } : {}) };
   }
-  const [dead, ...statusParts] = result.stdout.trim().split(":");
-  if (dead !== "1") return { state: "live" };
-  const status = statusParts.join(":").trim();
-  return { state: "dead", exitStatus: status.length > 0 ? status : "unknown" };
+  const [dead, status, signal] = result.stdout.trim().split(":");
+  if (dead === "0") return { state: "live" };
+  if (dead !== "1") return { state: "unavailable", detail: "pane state unavailable" };
+  if (status) return { state: "dead", exitStatus: status };
+  if (!signal) return { state: "dead", exitStatus: "unknown" };
+  // tmux may format the signal as a short name (e.g. "term") or a number.
+  const name = "SIG" + signal.toUpperCase().replace(/^SIG/, "");
+  return { state: "dead", exitStatus: `signal ${constants.signals[name as NodeJS.Signals] ?? signal}` };
 }
 
 export function unavailableTmuxMessage(connection: TmuxConnection, detail?: string): string {
@@ -250,6 +262,8 @@ export async function createSession(options: {
   startupGatePath?: string;
   env?: NodeJS.ProcessEnv;
   connection?: TmuxConnection;
+  // Lets runCommand retain launch evidence if setup fails after new-session.
+  onSessionCreated?: (socketPath?: string) => void;
   // Backward-compatible test injection; production callers pass `connection`.
   runner?: TmuxRunner;
 }): Promise<void> {
@@ -315,6 +329,7 @@ export async function createSession(options: {
           conf,
           "new-session",
           "-d",
+          "-P", "-F", "#{socket_path}",
           "-s",
           options.session,
           "-c",
@@ -322,6 +337,10 @@ export async function createSession(options: {
           ...launchCommand,
         ]);
         sessionCreated = result.code === 0;
+        if (sessionCreated) {
+          const path = result.stdout.trim();
+          options.onSessionCreated?.(isAbsolute(path) ? path : connection.socketPath);
+        }
         return result;
       } finally {
         // Restore inside the lock so the operator's global is back to baseline
@@ -344,12 +363,14 @@ export async function createSession(options: {
   }
 
   try {
-    // Pin the generous scrollback at session scope (outlives the global restore,
-    // visible to show-options, and inherited by later panes/windows).
-    await setSessionOption(options.session, "history-limit", WUX_HISTORY_LIMIT, connection);
+    // Keep a launch-gated pane inspectable if later per-session setup is slow or
+    // fails. This is session-scoped and is cleared by runCommand after launch.
     if (options.startupGatePath) {
       await setSessionOption(options.session, "remain-on-exit", "on", connection);
     }
+    // Pin the generous scrollback at session scope (outlives the global restore,
+    // visible to show-options, and inherited by later panes/windows).
+    await setSessionOption(options.session, "history-limit", WUX_HISTORY_LIMIT, connection);
     // Mouse is contentious (it changes native click-drag selection), so it is
     // strictly opt-in and applied only at session scope — never globally and
     // never to the operator's ~/.tmux.conf.
@@ -368,6 +389,7 @@ export async function createSession(options: {
       throw new WuxError(`failed to start pane logging: ${pipe.stderr || pipe.stdout}`.trim());
     }
   } catch (error) {
+    if (sessionCreated && options.onSessionCreated) throw error;
     try {
       await killSession(options.session, connection);
     } catch (rollbackError) {
@@ -379,6 +401,11 @@ export async function createSession(options: {
 
 export async function setRemainOnExit(session: string, enabled: boolean, connection: TmuxConnection = ambientTmuxConnection()): Promise<void> {
   await setSessionOption(session, "remain-on-exit", enabled ? "on" : "off", connection);
+}
+
+export async function restoreRemainOnExit(session: string, connection: TmuxConnection): Promise<void> {
+  const result = await runTmux(connection, ["set-option", "-u", "-t", exactPaneTarget(session), "remain-on-exit"]);
+  if (result.code !== 0) throw new WuxError(`failed to restore remain-on-exit on ${session}: ${result.stderr || result.stdout}`.trim());
 }
 
 function errorText(error: unknown): string {
