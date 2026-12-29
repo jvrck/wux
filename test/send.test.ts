@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { runCli } from "../src/cli";
 import { runCommand } from "../src/commands/run";
 import { sendCommand } from "../src/commands/send";
 import type { ProcessResult } from "../src/runtime/process";
 import { loadRun, saveRun } from "../src/runtime/runs";
 import { classifyComposerReady, classifySubmission, sendLiteral } from "../src/runtime/tmux";
+import { submissionFrames } from "./submission-frames";
 import { killTmux, tempState, tmuxTest, withTempState } from "./helpers";
 
 function uniqueRunName(prefix: string): string {
@@ -23,6 +24,62 @@ function memoryIO() {
     },
     output: () => ({ stdout, stderr }),
   };
+}
+
+async function waitForPath(path: string): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    try {
+      await stat(path);
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`timed out waiting for ${path}`);
+}
+
+// Repaint the simulated backend's screen without retaining the old composer in scrollback.
+function collapsedCodexScript(ready: string, history: string, collapsed: string): string {
+  const footer = "  ? for shortcuts";
+  return [
+    "#!/bin/sh",
+    "stty raw -echo opost onlcr",
+    "printf '\\033[?1049h'",
+    "cat <<'BEFORE'", history, "› ", footer, "BEFORE",
+    `: > ${JSON.stringify(ready)}`,
+    "dd bs=1 count=1 of=/dev/null 2>/dev/null",
+    "printf '\\033[2J\\033[H'",
+    "cat <<'AFTER'", history, collapsed, footer, "AFTER",
+    "sleep 30",
+  ].join("\n");
+}
+
+async function simulatedCodexSend(text: string, script: (ready: string) => string) {
+  const temp = await tempState();
+  const oldStateHome = process.env.XDG_STATE_HOME;
+  const oldReadiness = process.env.WUX_SEND_READINESS;
+  const bin = join(temp.root, "bin");
+  const executable = join(bin, "codex");
+  const ready = join(temp.root, "fake-ready");
+  const name = uniqueRunName("send-simulated-codex");
+  let created = false;
+  try {
+    process.env.XDG_STATE_HOME = temp.stateHome;
+    process.env.WUX_SEND_READINESS = "0";
+    await mkdir(bin);
+    await writeFile(executable, script(ready), { mode: 0o755 });
+    await runCommand({ backend: "codex", name, cwd: temp.root, env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` } });
+    created = true;
+    await waitForPath(ready);
+    return await sendCommand({ name, text, forceOwner: false });
+  } finally {
+    if (created) await killTmux(name);
+    if (oldReadiness === undefined) delete process.env.WUX_SEND_READINESS;
+    else process.env.WUX_SEND_READINESS = oldReadiness;
+    process.env.XDG_STATE_HOME = oldStateHome;
+    await temp.cleanup();
+  }
 }
 
 describe("send", () => {
@@ -153,6 +210,27 @@ describe("send", () => {
       await temp.cleanup();
     }
   });
+
+  tmuxTest("simulated backend on a real pane: collapsed Codex transcript echo stays uncertain", async () => {
+    const text = "first sent line\nsecond sent line\nthird sent line";
+    const result = await simulatedCodexSend(text, (ready) =>
+      collapsedCodexScript(ready, "• Earlier response\n  One more row", "› [Pasted text #1 +2 lines]\n\n› "));
+    expect(result).toMatchObject({ submission: "uncertain", retried: false });
+  });
+
+  tmuxTest("simulated backend on a real pane: collapsed draft cannot reuse an identical historical prompt", async () => {
+    const text = "first sent line\nsecond sent line\nthird sent line";
+    const result = await simulatedCodexSend(text, (ready) =>
+      collapsedCodexScript(ready, "› first sent line\n  second sent line\n  third sent line\n\n• Earlier reply", "› [Pasted text #1 +2 lines]"));
+    expect(result).toMatchObject({ submission: "uncertain", retried: false });
+  });
+
+  tmuxTest("simulated backend on a real pane: Codex cannot combine a historical head with a new tail", async () => {
+    const { dir, text } = await submissionFrames("codex", "stale-head-tail");
+    const result = await simulatedCodexSend(text, (ready) =>
+      `#!/bin/sh\ntmux resize-window -t "$TMUX_PANE" -x 100 -y 32\nstty raw -echo opost onlcr\nprintf '\\033[?1049h'\ncat "${dir}/before.txt"\n: > ${JSON.stringify(ready)}\ndd bs=1 count=1 of=/dev/null 2>/dev/null\nprintf '\\033[2J\\033[H'\ncat "${dir}/after.txt"\nsleep 30\n`);
+    expect(result).toMatchObject({ submission: "truncated", retried: false });
+  });
 });
 
 describe("classifySubmission", () => {
@@ -171,6 +249,16 @@ describe("classifySubmission", () => {
     expect(classifySubmission(busy, rest, text, "grok")).toBe("submitted");
   });
 
+  test("Grok and unknown backends retain main's absent-text and changed-frame verdicts", async () => {
+    const { before, after, text } = await submissionFrames("codex", "head-lost");
+    for (const backend of ["grok", "future", undefined]) {
+      expect(classifySubmission(before, after, text, backend)).toBe("submitted");
+      expect(classifySubmission("", "same", "missing", backend)).toBe("submitted");
+      expect(classifySubmission("same", "same", "missing", backend)).toBe("submitted");
+      expect(classifySubmission("", "tail", "head\ntail", backend)).toBe("uncertain");
+    }
+  });
+
   test("shell always classifies as submitted", () => {
     expect(classifySubmission("", "", "echo hi", "shell")).toBe("submitted");
   });
@@ -180,8 +268,53 @@ describe("classifySubmission", () => {
     expect(classifySubmission("> ", after, "printf 'hi'", "claude")).toBe("not-submitted");
   });
 
-  test("a cleared composer with the text gone is submitted", () => {
-    expect(classifySubmission("> printf 'hi'", "working…\n> ", "printf 'hi'", "claude")).toBe("submitted");
+  test("a cleared composer without transcript evidence is uncertain", () => {
+    expect(classifySubmission("> printf 'hi'", "working…\n> ", "printf 'hi'", "claude")).toBe("uncertain");
+  });
+
+  test("classifies ordered whole-text transcript evidence without accepting a truncated paste", () => {
+    const text = "first sent line\nsecond sent line\nthird sent line";
+    const baseline = "❯ Earlier request\n\n⏺ Earlier answer\n\n";
+    const chrome = "\n────\n❯ \n────";
+    const verdict = (turn: string) => classifySubmission(baseline + chrome, baseline + turn + chrome, text, "claude");
+    expect(verdict("❯ first sent line\n  second sent line\n  third sent line")).toBe("submitted");
+    expect(verdict("❯ second sent line\n  third sent line")).toBe("truncated");
+    expect(verdict("❯ first sent line\n  third sent line")).toBe("uncertain");
+    expect(verdict("❯ third sent line\n  second sent line\n  first sent line")).toBe("uncertain");
+    expect(verdict("❯ second sent line")).toBe("uncertain");
+  });
+
+  test("fails closed when a gated backend lacks whole-text evidence", async () => {
+    const text = "first sent line\nsecond sent line\nthird sent line";
+    const fixture = async (name: string) => readFile(join(import.meta.dir, "fixtures", "composer", name), "utf8");
+    const [tailWithoutComposer, collapsedComposer, collapsedTranscript] = await Promise.all([
+      fixture("claude-head-truncated-no-composer.txt"),
+      fixture("claude-collapsed-on-composer.txt"),
+      fixture("claude-collapsed-transcript.txt"),
+    ]);
+    const before = "● Earlier assistant output\n❯ ";
+
+    expect(classifySubmission(before, tailWithoutComposer, text, "claude")).toBe("uncertain");
+    expect(classifySubmission(before, collapsedComposer, text, "claude")).toBe("uncertain");
+    expect(classifySubmission(before, collapsedTranscript, text, "claude")).toBe("uncertain");
+  });
+
+  test("a changed welcome card cannot establish a first-send boundary", () => {
+    const banner = ["  >_ OpenAI Codex (v0.179.0)", "     /tmp/sample", ""];
+    const chrome = ["› Ask Codex to do anything", "", "  ? for shortcuts"];
+    const before = [...banner, ...chrome].join("\n");
+    const after = ["  >_ OpenAI Codex (v0.179.0)", "     /tmp/other", "", "› Hello", "", "• Working (0s)", "", ...chrome].join("\n");
+    expect(classifySubmission(before, after, "Hello", "codex")).toBe("uncertain");
+  });
+
+  test("unrelated transcript entries cannot stitch a full prompt together", () => {
+    const history = ["❯ Earlier request", "⏺ Earlier reply"];
+    const chrome = ["────", "❯ ", "────"];
+    const text = "first line\nsecond line\nlast line";
+    const entries = ["❯ first line", "", "⏺ acknowledgement", "", "❯ second line", "", "⏺ next turn", "", "❯ last line"];
+    const before = [...history, ...chrome].join("\n");
+    const after = [...history, ...entries, ...chrome].join("\n");
+    expect(classifySubmission(before, after, text, "claude")).not.toBe("submitted");
   });
 
   test("an unchanged frame with the text off the composer is uncertain", () => {
@@ -227,9 +360,9 @@ describe("classifySubmission", () => {
     expect(classifySubmission("> ", "> hi", "hi", "claude")).toBe("not-submitted");
   });
 
-  test("a short word matching placeholder chrome but gone from the composer is submitted", () => {
-    // Sent "this" submitted; the composer now shows a placeholder example, not our text.
-    expect(classifySubmission("> ", "> Explain this codebase", "this", "claude")).toBe("submitted");
+  test("a short word matching placeholder chrome without transcript evidence is uncertain", () => {
+    // The composer now shows a placeholder example, not proof our text submitted.
+    expect(classifySubmission("> ", "> Explain this codebase", "this", "claude")).toBe("uncertain");
   });
 
   test("multi-line prompt with a blockquote continuation line is not-submitted", () => {
@@ -258,19 +391,14 @@ describe("classifySubmission", () => {
     expect(classifySubmission("> draft ", "> draft hi", "hi", "claude")).toBe("not-submitted");
   });
 
-  test("a short prompt that is only the tail of an unrelated composer word is submitted", () => {
-    // "hi" is the tail of "graphi" but not a word-boundary suffix, so it is not lingering.
-    expect(classifySubmission("> ", "> graphi", "hi", "claude")).toBe("submitted");
+  test("a short prompt that is only the tail of an unrelated composer word is uncertain", () => {
+    // "hi" is the tail of "graphi" but not a word-boundary suffix, and no transcript proves submission.
+    expect(classifySubmission("> ", "> graphi", "hi", "claude")).toBe("uncertain");
   });
 
-  test("a submitted turn echoed in the transcript above an empty live composer is submitted", () => {
-    // Real claude layout (captured live): a submitted user message is re-rendered in
-    // the transcript with a "❯ " prefix, ABOVE the (now empty) live composer. The
-    // bottom-most composer line is empty, so the text has LEFT the composer — this
-    // must read as submitted, NOT a false not-submitted off the transcript echo.
-    const before = '❯ Try "write a test for <filepath>"';
-    const after = ["❯ respond with exactly: PONG-ALPHA", "", "● PONG-ALPHA", "", "────", "❯ ", "────", "  ⏵⏵ bypass permissions on · ← for agents"].join("\n");
-    expect(classifySubmission(before, after, "respond with exactly: PONG-ALPHA", "claude")).toBe("submitted");
+  test("a submitted turn above a separate empty live composer is submitted", async () => {
+    const { before, after, text } = await submissionFrames("claude", "short");
+    expect(classifySubmission(before, after, text, "claude")).toBe("submitted");
   });
 
   test("a genuine strand on the bottom-most composer line (no composer below) is not-submitted", () => {
@@ -288,6 +416,21 @@ describe("classifySubmission", () => {
     const text = "please review this long prompt that wraps and whose wrap row begins with a marker glyph here";
     const after = ["❯ please review this long prompt that wraps and whose wrap", "> row begins with a marker glyph here", "────", "  ⏵⏵ bypass permissions on · esc to interrupt"].join("\n");
     expect(classifySubmission("❯ ", after, text, "claude")).toBe("not-submitted");
+  });
+
+  test("does not resend a head-truncated multi-line paste", async () => {
+    const sent: string[][] = [];
+    const { before, after, text } = await submissionFrames("claude", "head-lost");
+    const result = await sendLiteral("wux_x", text, {
+      backend: "claude",
+      runner: recordingRunner(sent),
+      capture: frameCapture([before, after]),
+      readiness: false,
+      settleMs: 0,
+    });
+
+    expect(result).toEqual({ submission: "truncated", retried: false });
+    expect(enterCount(sent)).toBe(1);
   });
 });
 
@@ -315,9 +458,11 @@ const enterCount = (sent: string[][]): number => sent.filter((args) => args[args
 describe("sendLiteral readiness-gated path", () => {
   test("submits once after the typed text renders at-rest (claude)", async () => {
     const sent: string[][] = [];
-    // before, 3 ready frames (text rendered, static, not busy) for the gate, then a cleared frame.
-    const frames = ["❯ ", "❯ hello there", "❯ hello there", "❯ hello there", "✻ Working…\n❯ "];
-    const result = await sendLiteral("wux_x", "hello there", {
+    // before, 3 ready frames (text rendered, static, not busy) for the gate, then an echoed submitted turn.
+    const { before, after, text } = await submissionFrames("claude", "short");
+    const draft = `❯ ${text}`;
+    const frames = [before, draft, draft, draft, after];
+    const result = await sendLiteral("wux_x", text, {
       backend: "claude",
       runner: recordingRunner(sent),
       capture: frameCapture(frames),
@@ -326,20 +471,21 @@ describe("sendLiteral readiness-gated path", () => {
     expect(result).toEqual({ submission: "submitted", retried: false });
     expect(enterCount(sent)).toBe(1);
     // The literal is typed in one -l (gate only the submit, never the type).
-    expect(sent.some((args) => args.includes("-l") && args.includes("hello there"))).toBe(true);
+    expect(sent.some((args) => args.includes("-l") && args.includes(text))).toBe(true);
   });
 
   test("re-confirms readiness then resends once when the first Enter stranded (codex)", async () => {
     const sent: string[][] = [];
-    const strand = "› queued instruction";
+    const { before, after, text } = await submissionFrames("codex", "repeated");
+    const strand = `› ${text}`;
     const frames = [
-      "› ", // before
+      before,
       strand, strand, strand, // pre-submit gate: ready (text present, idle, static)
       strand, // re-observe after first Enter: text still on composer → not-submitted
       strand, strand, strand, // re-gate before resend: ready again (Enter was dropped, pane idle)
-      "• Working (1s • esc to interrupt)\n› ", // re-observe after resend: submitted (text gone)
+      after, // observed turn after resend
     ];
-    const result = await sendLiteral("wux_x", "queued instruction", {
+    const result = await sendLiteral("wux_x", text, {
       backend: "codex",
       runner: recordingRunner(sent),
       capture: frameCapture(frames),
@@ -388,9 +534,10 @@ describe("sendLiteral readiness-gated path", () => {
 
   test("multi-line literal is typed in ONE -l and submitted with ONE Enter", async () => {
     const sent: string[][] = [];
-    const rendered = "❯ line one\n  line two";
-    const frames = ["❯ ", rendered, rendered, rendered, "✻ Working…\n❯ "];
-    const result = await sendLiteral("wux_x", "line one\nline two", {
+    const { before, after, text } = await submissionFrames("claude", "whole");
+    const rendered = `❯ ${text}`;
+    const frames = [before, rendered, rendered, rendered, after];
+    const result = await sendLiteral("wux_x", text, {
       backend: "claude",
       runner: recordingRunner(sent),
       capture: frameCapture(frames),
@@ -399,7 +546,7 @@ describe("sendLiteral readiness-gated path", () => {
     expect(result).toEqual({ submission: "submitted", retried: false });
     const literalSends = sent.filter((args) => args.includes("-l"));
     expect(literalSends.length).toBe(1);
-    expect(literalSends[0]).toContain("line one\nline two");
+    expect(literalSends[0]).toContain(text);
     expect(enterCount(sent)).toBe(1); // one turn, not one Enter per line
   });
 
@@ -446,9 +593,10 @@ describe("sendLiteral legacy/degrade paths", () => {
   test("kill-switch (readiness:false) reverts to the legacy blind type+Enter+classify", async () => {
     const sent: string[][] = [];
     let captures = 0;
-    const frames = ["baseline", "thinking…"]; // before, after (submitted) — no gate captures
+    const { before, after, text } = await submissionFrames("claude", "whole");
+    const frames = [before, after];
     const next = frameCapture(frames);
-    const result = await sendLiteral("wux_x", "do the thing", {
+    const result = await sendLiteral("wux_x", text, {
       backend: "claude",
       readiness: false,
       settleMs: 0,
@@ -466,8 +614,9 @@ describe("sendLiteral legacy/degrade paths", () => {
 
   test("legacy path still does the single blind retry on not-submitted", async () => {
     const sent: string[][] = [];
-    const frames = ["baseline", "> printf 'hi'", "working…"]; // before, after-1 (strand), after-retry (submitted)
-    const result = await sendLiteral("wux_x", "printf 'hi'", {
+    const { before, after, text } = await submissionFrames("claude", "short");
+    const frames = [before, `❯ ${text}`, after];
+    const result = await sendLiteral("wux_x", text, {
       backend: "claude",
       readiness: false,
       settleMs: 0,

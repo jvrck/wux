@@ -1,0 +1,80 @@
+  71
+  72
+  73
+  74
+  75
+  76
+  77
+  78
+  79
+  80
+  81
+  82
+  83
+  84
+  85
+  FINISHED COUNT
+
+✻ Brewed for 1s · done 9:58 AM
+
+❯ Reply with just AMBER.
+
+⏺ AMBER
+
+✻ Crunched for 1s · done 9:58 AM
+
+❯ Reply with just AMBER.
+
+⏺ AMBER
+
+✻ Brewed for 0s · done 9:59 AM
+
+❯ A violet card.
+  A green card.
+  Reply with just INDIGO.
+
+⏺ INDIGO
+
+✻ Brewed for 0s · done 9:59 AM
+
+❯ A silver card.
+  Reply with just COPPER.
+
+⏺ COPPER
+
+✻ Crunched for 0s · done 9:59 AM
+
+❯ Reply with just AMBER.
+
+⏺ AMBER
+
+✻ Crunched for 0s · done 9:59 AM
+
+❯ Reply with just JADE.
+
+⏺ JADE
+
+✻ Baked for 0s · done 9:59 AM
+
+❯ Name five shades of blue, then finish with the word HORIZON. Use one short line.
+
+⏺ Navy, cobalt, azure, cerulean, teal — HORIZON
+
+✻ Crunched for 1s · done 10:00 AM
+
+❯ Reply with just JADE.
+
+⏺ JADE
+
+✻ Cooked for 0s · done 10:00 AM
+
+❯ Name five shades of orange and finish with EMBER. Use one sentence.
+
+✶ Considering…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  fixture-session
+  ⏸ manual mode on · esc to interrupt
+

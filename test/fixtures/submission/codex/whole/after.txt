@@ -1,0 +1,30 @@
+› Return just the numbers from 1 to 85, one per line, then the words FINISHED COUNT. Use no tools.
+  82
+  83
+  84
+  85
+  FINISHED COUNT
+
+  Worked for 5s • 9:58 AM
+
+
+› Reply with just AMBER.
+
+
+• AMBER
+
+  Worked for 1s • 9:58 AM
+
+
+› A violet card.
+  A green card.
+  Reply with just INDIGO.
+
+
+• Working (0s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  GPT-6.3-Astra high · /private/tmp/composer-frames-noeBdn · List numbers 1 to 85
+  ← for agents · ? for shortcuts                                          ⚠ 2 warnings · f2 to view

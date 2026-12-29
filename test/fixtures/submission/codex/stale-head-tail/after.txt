@@ -1,0 +1,30 @@
+
+› Reply with just JADE.
+
+
+• JADE
+
+  Worked for 2s • 10:00 AM
+
+
+› A violet card.
+  A green card.
+  Reply with just INDIGO.
+
+
+• INDIGO
+
+  Worked for 3s • 10:04 AM
+
+
+› A green card.
+  Reply with just INDIGO.
+
+
+• Working (0s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  GPT-6.3-Astra high · /private/tmp/composer-frames-noeBdn · List numbers 1 to 85
+  ← for agents · ? for shortcuts                                           ⚠ 1 warning · f2 to view

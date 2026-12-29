@@ -1,0 +1,32 @@
+› Print the numbers 1 to 100, one per line. Finish with COUNTED on a separate line.
+  79
+  80
+  81
+  82
+  83
+  84
+  85
+  86
+  87
+  88
+  89
+  90
+  91
+  92
+  93
+  94
+  95
+  96
+  97
+  98
+  99
+  100
+  COUNTED
+
+  Worked for 7s • 11:38 AM
+
+
+› Ask Codex to do anything
+
+  GPT-6.3-Astra high · /private/tmp/composer-frames-noeBdn · Print numbers 1 to 100
+  ← for agents · ? for shortcuts                                     ⚠ 2 warnings · f2 to view

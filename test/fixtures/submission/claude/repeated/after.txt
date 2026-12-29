@@ -1,0 +1,80 @@
+  47
+  48
+  49
+  50
+  51
+  52
+  53
+  54
+  55
+  56
+  57
+  58
+  59
+  60
+  61
+  62
+  63
+  64
+  65
+  66
+  67
+  68
+  69
+  70
+  71
+  72
+  73
+  74
+  75
+  76
+  77
+  78
+  79
+  80
+  81
+  82
+  83
+  84
+  85
+  FINISHED COUNT
+
+✻ Brewed for 1s · done 9:58 AM
+
+❯ Reply with just AMBER.
+
+⏺ AMBER
+
+✻ Crunched for 1s · done 9:58 AM
+
+❯ Reply with just AMBER.
+
+⏺ AMBER
+
+✻ Brewed for 0s · done 9:59 AM
+
+❯ A violet card.
+  A green card.
+  Reply with just INDIGO.
+
+⏺ INDIGO
+
+✻ Brewed for 0s · done 9:59 AM
+
+❯ A silver card.
+  Reply with just COPPER.
+
+⏺ COPPER
+
+✻ Crunched for 0s · done 9:59 AM
+
+❯ Reply with just AMBER.
+
+✶ Perusing…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  fixture-session                                                     ctrl+y to paste deleted text
+  ⏸ manual mode on · esc to interrupt
+
